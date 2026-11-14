@@ -16,7 +16,7 @@ module.exports = ({ config }) => {
     },
     plugins: [
       ...config.plugins,
-      ...(phonePush.android || phonePush.ios ? [['expo-notifications', { defaultChannel: 'customer-updates' }]] : []),
+      phonePush.ios ? ['expo-notifications', { defaultChannel: 'customer-updates' }] : './withoutPhonePush.js',
     ],
     extra: { ...config.extra, phonePush },
   };
