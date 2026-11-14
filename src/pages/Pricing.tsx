@@ -1,3 +1,4 @@
+import { doorDeliveryFee } from '@/utils/bookingRules';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
@@ -13,7 +14,7 @@ const Pricing = () => {
   const {config:business}=useBusinessConfiguration();
   const drum=business.catalogue.find((item)=>item.id==='plastic_drum');const seal=business.catalogue.find((item)=>item.id==='seal');
   const ukDrum=Number(drum?.priceUK)||0,ieDrum=Number(drum?.priceIE)||0,ukSeal=Number(seal?.priceUK)||0;
-  const arrivalPremium=business.fees.payOnArrivalPremiumPercent,deliveryFee=business.fees.doorDeliveryPerAddress,collectionFee=business.fees.doorCollection,referral=business.fees.referralDiscount;
+  const deliveryFee=business.fees.doorDeliveryPerAddress,irelandDeliveryFee=doorDeliveryFee('Ireland',business.fees),collectionFee=business.fees.doorCollection,referral=business.fees.referralDiscount;
   return (
     <>
       <Helmet>
@@ -103,16 +104,16 @@ const Pricing = () => {
                   </div>
                 </div>
 
-                {/* Pay on Arrival */}
+                {/* Collection payment terms */}
                 <div className="mt-8 bg-amber-50 border border-amber-200 rounded-xl p-6">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div>
-                      <h3 className="font-semibold text-lg text-amber-900">Pay on Goods Arriving</h3>
-                      <p className="text-amber-700 text-sm">Pay when your goods arrive in Zimbabwe{arrivalPremium?` - ${arrivalPremium}% premium applies`:''}</p>
+                      <h3 className="font-semibold text-lg text-amber-900">Collection payment terms</h3>
+                      <p className="text-amber-700 text-sm">For invoices over £1,000 or €1,000, you may pay 50% on collection and the balance within 30 days of collection.</p>
                     </div>
                     <div className="text-right">
-                      <p className="text-sm text-amber-700">Example: 1 drum = £{(ukDrum*(1+arrivalPremium/100)).toFixed(0)}</p>
-                      <p className="text-xs text-amber-600">(£{ukDrum}{arrivalPremium?` + ${arrivalPremium}%`:''})</p>
+                      <p className="text-sm text-amber-700">£1,000 or €1,000 and below: full payment on collection.</p>
+                      <p className="text-xs text-amber-600">Always confirm the payment details with Accounts before each payment.</p>
                     </div>
                   </div>
                 </div>
@@ -181,7 +182,7 @@ const Pricing = () => {
                         <p className="text-sm text-gray-600">Security seal for your drum</p>
                       </div>
                     </div>
-                    <span className="text-xl font-bold">£{ukSeal}</span>
+                    <span className="text-xl font-bold">£{ukSeal} / €6</span>
                   </div>
                   <div className="flex items-center justify-between p-6 bg-gray-50 rounded-xl">
                     <div className="flex items-center gap-4">
@@ -199,13 +200,13 @@ const Pricing = () => {
                       <div>
                         <p className="font-semibold">Delivery in Zimbabwe</p>
                         <p className="text-sm text-gray-600">
-                          Direct to the recipient's address in all major cities and towns — £{deliveryFee} (UK shipments) or €{deliveryFee} (Ireland
+                          Direct to the recipient's address in all major cities and towns — £{deliveryFee} (UK shipments) or €{irelandDeliveryFee} (Ireland
                           shipments) per delivery address. We don't deliver to rural areas or small villages; depot collection
                           in Harare, Bulawayo or Mutare is free.
                         </p>
                       </div>
                     </div>
-                    <span className="text-xl font-bold whitespace-nowrap">£{deliveryFee} / €{deliveryFee}</span>
+                    <span className="text-xl font-bold whitespace-nowrap">£{deliveryFee} / €{irelandDeliveryFee}</span>
                   </div>
                 </div>
               </div>

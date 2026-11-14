@@ -19,6 +19,7 @@ import {
 import { buildDeliveryNoteHtml, buildInvoiceHtml, sharePdf } from '../../lib/documents';
 import { collectionDateLabel, loadSchedules, resolveCollection, type ScheduleRow } from '../../lib/collectionSchedule';
 import { BackButton } from '../../components/adminui';
+import RecordPaymentButton from '../../components/RecordPaymentButton';
 
 /**
  * The invoice and the delivery note, on screen and editable.
@@ -142,8 +143,9 @@ export default function DocumentScreen() {
       const metadata = kind === 'invoice'
         ? { ...(shipment.metadata || {}), invoice: { ...getInvoice(shipment), ...invoiceDraft } }
         : { ...(shipment.metadata || {}), deliveryNoteOverrides: { ...overrides, ...noteDraft } };
-      const { error } = await supabase.from('shipments')
-        .update({ metadata, updated_at: new Date().toISOString() }).eq('id', shipment.id);
+      const { error } = kind === 'invoice'
+        ? await supabase.rpc('save_shipment_invoice',{p_shipment_id:shipment.id,p_invoice:metadata.invoice})
+        : await supabase.from('shipments').update({metadata,updated_at:new Date().toISOString()}).eq('id',shipment.id);
       if (error) throw error;
       await supabase.from('audit_logs').insert({
         user_id: session?.user.id,
@@ -151,7 +153,7 @@ export default function DocumentScreen() {
         entity_type: 'SHIPMENT', entity_id: shipment.id,
         details: { tracking_number: shipment.tracking_number },
       });
-      setShipment({ ...shipment, metadata });
+      await load();
       setEditing(false);
     } catch (e: any) {
       Alert.alert('Could not save', e?.message || 'No changes were saved. Check your access and try again.');
@@ -337,6 +339,7 @@ export default function DocumentScreen() {
                 <Row k="Total" v={`${symbol}${totals.total.toFixed(2)}`} />
                 <Row k="Paid" v={`${symbol}${summary.paidAmount.toFixed(2)}`} />
                 <Row k="Balance due" v={`${symbol}${summary.balance.toFixed(2)}`} />
+                <RecordPaymentButton shipment={shipment} onSaved={load} />
                 {invoice.paymentTerms ? <><Text style={styles.blockLabel}>PAYMENT TERMS</Text><Text style={styles.body}>{invoice.paymentTerms}</Text></> : null}
                 {invoice.notes ? <><Text style={styles.blockLabel}>NOTES</Text><Text style={styles.body}>{invoice.notes}</Text></> : null}
               </>

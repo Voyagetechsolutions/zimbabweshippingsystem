@@ -1,3 +1,4 @@
+import { doorDeliveryFee } from '@/utils/bookingRules';
 import React, { useState } from 'react';
 import { Helmet } from 'react-helmet';
 import Navbar from '@/components/Navbar';
@@ -156,7 +157,7 @@ const FAQ = () => {
         },
         {
           question: 'How does door-to-door delivery work in Zimbabwe?',
-          answer: `Our door-to-door service delivers directly to the recipient. It costs £${deliveryFee} for UK shipments or €${deliveryFee} for Ireland shipments per delivery address.`
+          answer: `Our door-to-door service delivers directly to the recipient. It costs £${deliveryFee} for UK shipments or €${doorDeliveryFee('Ireland',business.fees)} for Ireland shipments per delivery address.`
         },
         {
           question: 'Is there a depot collection option in Zimbabwe?',

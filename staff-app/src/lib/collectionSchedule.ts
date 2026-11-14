@@ -1,3 +1,5 @@
+import { loadRouteCoverage, routeForAddress } from './postcodeRoutes';
+import { routeKey as postcodeRouteKey } from '../../../src/utils/postcodeRoute';
 import { supabase } from './supabase';
 import { parseCollectionDate } from './format';
 
@@ -15,7 +17,7 @@ import { parseCollectionDate } from './format';
  *   1. the booking's own date, when it is a real one
  *   2. the schedule row the booking was matched to (collection_schedule_id)
  *   3. the route the booking names, matched to the schedule by name
- *   4. the sender's postcode or town, matched against the schedule's areas
+ *   4. the sender's postcode, matched against configured route coverage
  *
  * Only a shipment whose sender we cannot place at all comes back unresolved,
  * and it says so rather than inventing a date.
@@ -50,49 +52,14 @@ export function realValue(value: unknown): string | null {
 /** Route names are stored with and without the " ROUTE" suffix. */
 const routeKey = (name: unknown) => String(name || '').toUpperCase().replace(/\s+ROUTE$/, '').trim();
 
-const normalise = (value: unknown) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const outwardCode = (value: unknown) => {
-  const clean = normalise(value);
-  return clean.length > 4 ? clean.slice(0, -3) : clean;
-};
-
-/**
- * Whether a schedule's areas cover this sender. Ported from the customer app so
- * both sides place a booking on the same route.
- *
- * UK schedule areas are town names (LUTON, BEDFORD, CENTRAL LONDON…), so an
- * outward-code comparison alone never matches — the town is compared as well.
- */
+/** A missing postcode match cannot be replaced by a town or street match. */
 export function scheduleCoversSender(
-  areas: unknown, postcode?: string | null, city?: string | null, country?: string | null,
+  _areas: unknown, postcode?: string | null, city?: string | null, country?: string | null,
   route?: string | null,
 ): boolean {
-  // The route name counts as one of its own areas. "NOTTINGHAM ROUTE" lists
-  // Leicester, Derby, Peterborough and Corby but not Nottingham, because the
-  // town it is named after is taken as read — so a Nottingham sender matched
-  // nothing until the name itself was compared.
-  const values = [...(Array.isArray(areas) ? areas : [areas]), routeKey(route)];
-  if (String(country || '').toLowerCase().includes('ireland')) {
-    const wanted = normalise(city);
-    if (!wanted) return false;
-    return values.some((value) => {
-      const area = normalise(value);
-      return Boolean(area) && (area.includes(wanted) || wanted.includes(area));
-    });
-  }
-  const code = outwardCode(postcode);
-  const town = normalise(city);
-  // Unlike the customer's own schedule browser, an empty location matches
-  // nothing here — guessing a route for a booking with no address is worse
-  // than admitting we cannot place it.
-  if (!code && town.length < 3) return false;
-  return values.some((value) => {
-    const area = normalise(value);
-    if (!area) return false;
-    if (code && (area.includes(code) || code.includes(area))) return true;
-    return town.length >= 3 && (area.includes(town) || town.includes(area));
-  });
-};
+  const assigned = routeForAddress({ postcode, city, country });
+  return Boolean(assigned && route && postcodeRouteKey(assigned.route) === postcodeRouteKey(route));
+}
 
 function upcomingFirst(rows: Array<ScheduleRow & { parsed: Date | null }>) {
   const startOfToday = new Date();
@@ -136,13 +103,8 @@ export function resolveCollection(shipment: ShipmentLike, schedules: ScheduleRow
   }
 
   // 4. Where the sender actually is.
-  const covering = rows.filter((row) => scheduleCoversSender(
-    row.areas,
-    sender.postcode || sender.postalCode,
-    sender.city,
-    sender.country || booked.country,
-    row.route,
-  ));
+  const covering = rows.filter(row => scheduleCoversSender(row.areas,
+    sender.postcode || sender.postalCode, sender.city, sender.country || booked.country, row.route));
   const next = upcomingFirst(covering);
   if (next) return { route: next.route, date: next.parsed, source: 'area' };
 
@@ -150,6 +112,7 @@ export function resolveCollection(shipment: ShipmentLike, schedules: ScheduleRow
 }
 
 export async function loadSchedules(): Promise<ScheduleRow[]> {
+  await loadRouteCoverage();
   const { data, error } = await supabase
     .from('collection_schedules')
     .select('id, route, pickup_date, country, areas')

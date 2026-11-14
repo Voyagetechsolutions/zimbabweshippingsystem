@@ -315,11 +315,11 @@ export default function RunDetailView({ runId, onBack, onEditStops, onOpenRun }:
           <div className="flex flex-wrap gap-2 border-t pt-3">
             <Button size="sm" variant="outline" onClick={openEdit}><Pencil className="mr-1.5 h-3.5 w-3.5" />Edit details</Button>
             <Button
-              size="sm" variant="outline" disabled={run.run_type === 'delivery'}
-              title={run.run_type === 'delivery' ? 'Delivery runs are loaded by the driver at the depot' : undefined}
+              size="sm" variant="outline"
+              title={run.run_type === 'delivery' ? 'Add or remove planned Zimbabwe deliveries' : undefined}
               onClick={() => onEditStops(run)}
             >
-              <ListPlus className="mr-1.5 h-3.5 w-3.5" />Add or remove collections
+              <ListPlus className="mr-1.5 h-3.5 w-3.5" />{run.run_type === 'delivery' ? 'Add or remove deliveries' : 'Add or remove collections'}
             </Button>
             {!closedRun ? (
               <>
@@ -406,6 +406,7 @@ export default function RunDetailView({ runId, onBack, onEditStops, onOpenRun }:
                           : slot?.requested_flexible ? ' · customer is flexible' : ''}
                       </p>
                       {state === 'awaiting_customer' ? <p className="text-muted-foreground">Customer has not chosen a time yet.</p> : null}
+                      {slot?.customer_accepted_at && state === 'scheduled' ? <p className="font-semibold text-emerald-700">Customer accepted this window</p> : null}
                       {state === 'customer_moved' ? (
                         <p className="font-semibold text-amber-700">Customer changed to {requestedLabel(slot)} after you planned — re-check this stop.</p>
                       ) : null}

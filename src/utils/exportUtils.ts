@@ -174,9 +174,9 @@ export const exportToPdf = async (data: Shipment[], toast: ToastMethod): Promise
   const opt = {
     margin: 10,
     filename: `shipments_export_${formatDate(new Date(), 'yyyyMMdd')}.pdf`,
-    image: { type: 'jpeg', quality: 0.98 },
+    image: { type: 'jpeg' as const, quality: 0.98 },
     html2canvas: { scale: 2 },
-    jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+    jsPDF: { unit: 'mm' as const, format: 'a4', orientation: 'landscape' as const }
   };
   
   await html2pdf.default().from(container).set(opt).save();

@@ -1,3 +1,5 @@
+import MissedCollections from '../../components/MissedCollections';
+import { readyForZimbabweDelivery, deliveryRecipient, deliveryCustomerName } from '../../../../src/utils/runPlanning';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
@@ -117,6 +119,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [stops, setStops] = useState<StopRow[]>([]);
+  const [runType, setRunType] = useState<'pickup' | 'delivery'>('pickup');
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
   const [attendance, setAttendance] = useState<Attendance[]>([]);
@@ -151,7 +154,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
       for (const result of [driverResult, runResult, shipmentResult, scheduleResult, attendanceResult]) {
         if ((result as any).error) throw (result as any).error;
       }
-      const runRows = (runResult.data || []) as RunRow[];
+      const runRows = ((runResult.data || []) as RunRow[]).filter(r => (r.run_type === 'delivery' ? 'delivery' : 'pickup') === runType);
       let stopRows: StopRow[] = [];
       if (runRows.length) {
         const { data: stopData, error: stopError } = await supabase
@@ -179,7 +182,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
     } catch (e: any) {
       setError(e?.message || 'Could not load driver runs.');
     }
-  }, [dashboardRole, date, profile?.full_name, session?.user.email, session?.user.id]);
+  }, [dashboardRole, date, runType, profile?.full_name, session?.user.email, session?.user.id]);
 
   useFocusEffect(useCallback(() => { (async () => { setLoading(true); await load(); setLoading(false); })(); }, [load]));
 
@@ -223,6 +226,16 @@ export default function DriverRunsScreen({ navigation }: Props) {
     const todayByKey = new Map(routesToday.map((s) => [routeKey(s.route), s]));
 
     for (const shipment of shipments) {
+      if (runType === 'delivery') {
+        if (!readyForZimbabweDelivery(shipment)) continue;
+        const recipient = deliveryRecipient(shipment);
+        const route = String(shipment.metadata?.delivery?.route || recipient.city || 'Zimbabwe deliveries');
+        const assignedDate = shipment.metadata?.delivery?.date;
+        if (assignedDate && assignedDate !== date) continue;
+        const existing: RouteGroup = bucket.get(route) || {route,date,shipments:[],run:null,stopTotal:0,stopDone:0};
+        existing.shipments.push(shipment); bucket.set(route,existing); continue;
+      }
+      if (!['pending','confirmed','booking confirmed'].includes(String(shipment.status || '').toLowerCase())) continue;
       const schedule = shipment.collection_schedule_id ? scheduleById.get(shipment.collection_schedule_id) : undefined;
       const rawRoute = schedule?.route || (shipment.metadata as any)?.collection?.route;
       if (!rawRoute || rawRoute === 'To be assigned') continue;
@@ -263,7 +276,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
       bucket.set(route, existing);
     }
     return [...bucket.values()].sort((a, b) => a.route.localeCompare(b.route));
-  }, [date, runs, scheduleById, schedules, shipments, stops]);
+  }, [date, runType, runs, scheduleById, schedules, shipments, stops]);
 
   const activeRuns = runs.filter((r) => r.status === 'active');
   const completedRuns = runs.filter((r) => r.status === 'completed');
@@ -288,20 +301,22 @@ export default function DriverRunsScreen({ navigation }: Props) {
 
   const mapStops: RunMapStop[] = useMemo(() => {
     const stopPins = stops
-      .filter((s) => Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)))
+      .filter((s) => s.latitude != null && s.longitude != null && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)))
       .map((s) => {
       const runIndex = runs.findIndex((r) => r.id === s.run_id);
       const shipment = shipments.find((sh) => sh.id === s.shipment_id);
       return {
         id: s.id,
         latitude: Number(s.latitude), longitude: Number(s.longitude),
-        title: `${s.stop_order}. ${shipment ? senderName(shipment) : 'Stop'}`,
+        title: `${s.stop_order}. ${shipment ? s.stop_type === 'delivery' ? deliveryCustomerName(shipment) : senderName(shipment) : 'Stop'}`,
         description: s.address || '',
+        order: s.stop_order,
+        done: ['completed', 'failed'].includes(s.status),
         kind: (s.stop_type === 'delivery' ? 'delivery' : 'collection') as 'collection' | 'delivery',
         color: RUN_COLORS[Math.max(0, runIndex) % RUN_COLORS.length],
       };
       });
-    const driverPins: RunMapStop[] = liveLocations.map((location) => {
+    const driverPins: RunMapStop[] = liveLocations.filter(location => runs.some(r => r.driver_id === location.driver_id) || drivers.some(d => d.id === location.driver_id && (d.driver_type === runType || d.driver_type === 'both'))).map((location) => {
       const driver = drivers.find((row) => row.id === location.driver_id);
       const seen = new Date(location.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       return {
@@ -316,13 +331,13 @@ export default function DriverRunsScreen({ navigation }: Props) {
       };
     });
     return [...stopPins, ...driverPins];
-  }, [drivers, liveLocations, runs, shipments, stops]);
+  }, [drivers, liveLocations, runs, shipments, stops, runType]);
 
   const polylines: RunMapPolyline[] = useMemo(() => runs.map((run, i) => ({
     id: run.id,
     color: RUN_COLORS[i % RUN_COLORS.length],
     coordinates: stops
-      .filter((s) => s.run_id === run.id && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)))
+      .filter((s) => s.run_id === run.id && s.latitude != null && s.longitude != null && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude)))
       .sort((a, b) => a.stop_order - b.stop_order)
       .map((s) => ({ latitude: Number(s.latitude), longitude: Number(s.longitude) })),
   })).filter((line) => line.coordinates.length > 1), [runs, stops]);
@@ -362,7 +377,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
     try {
       const { error: rpcError } = await supabase.rpc('reassign_run_driver', { p_run_id: group.run.id, p_driver_id: driverId });
       if (rpcError) throw rpcError;
-      await supabase.rpc('assign_route_run', { p_route: group.route, p_run_date: group.date, p_driver_id: driverId, p_run_type: group.run.run_type });
+      if (group.run.run_type !== 'delivery') await supabase.rpc('assign_route_run', { p_route: group.route, p_run_date: group.date, p_driver_id: driverId, p_run_type: group.run.run_type });
       Alert.alert('Route reassigned', `${group.route} is now with ${driverName(driverId)}.`);
       await load();
     } catch (e: any) {
@@ -395,19 +410,21 @@ export default function DriverRunsScreen({ navigation }: Props) {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}>
         <ScreenHeader title="Dispatch control" subtitle="Live drivers, routes and completion" />
+        <View style={styles.typeRow}>{(['pickup','delivery'] as const).map(type => <Pressable key={type} accessibilityRole="button" style={[styles.typeChip,runType === type && styles.typeChipActive]} onPress={() => { setRunType(type); setPickerType(type); }}><Text style={[styles.typeText,runType === type && styles.typeTextActive]}>{type === 'pickup' ? 'Collection runs' : 'Zimbabwe delivery runs'}</Text></Pressable>)}</View>
+        {runType === 'pickup' ? <MissedCollections compact onOpen={() => navigation.navigate('MissedCollections')} /> : <Text style={{color:colors.textMuted}}>Plan deliveries for goods that have arrived in Zimbabwe.</Text>}
 
         {/* The usual way in: work a route's collections as one group rather
             than picking them out of a flat list of every open booking. */}
-        <Pressable accessibilityRole="button" style={styles.buildRouteButton} onPress={() => navigation.navigate('CollectionGroups')}>
+        <Pressable accessibilityRole="button" style={[styles.buildRouteButton, {display: runType === 'pickup' ? 'flex' : 'none'}]} onPress={() => navigation.navigate('CollectionGroups')}>
           <Ionicons name="albums-outline" size={19} color={colors.white} />
           <Text style={styles.buildRouteText}>COLLECTION GROUPS</Text>
         </Pressable>
 
         {/* Build a route by hand when the schedule has not matched one, or
             when dispatch wants to choose the stops and the customer windows. */}
-        <Pressable accessibilityRole="button" style={[styles.buildRouteButton, styles.buildRouteSecondary]} onPress={() => navigation.navigate('BuildRoute', { date })}>
+        <Pressable accessibilityRole="button" style={[styles.buildRouteButton, styles.buildRouteSecondary]} onPress={() => navigation.navigate('BuildRoute', { date, runType })}>
           <Ionicons name="add-circle-outline" size={19} color={colors.primaryDark} />
-          <Text style={[styles.buildRouteText, { color: colors.primaryDark }]}>CREATE ROUTE BY HAND</Text>
+          <Text style={[styles.buildRouteText, { color: colors.primaryDark }]}>{runType === 'delivery' ? 'CREATE DELIVERY ROUTE' : 'CREATE COLLECTION ROUTE'}</Text>
         </Pressable>
 
         <View style={styles.announcementCard}>
@@ -436,10 +453,10 @@ export default function DriverRunsScreen({ navigation }: Props) {
               <StatCard label="Active runs" value={activeRuns.length} icon="navigate-outline" tone={colors.blue} toneSoft={colors.blueSoft} />
               <StatCard label="Available drivers" value={availableDrivers.length} icon="people-outline" />
             </View>
-            <View style={styles.statRow}>
+            {runType === 'pickup' ? <View style={styles.statRow}>
               <StatCard label="Active collections" value={activeClaims.length} icon="navigate-outline" tone={colors.blue} toneSoft={colors.blueSoft} />
               <StatCard label="Collection issues" value={issueClaims.length} icon="alert-circle-outline" tone={colors.orange} toneSoft={colors.orangeSoft} />
-            </View>
+            </View> : null}
 
             <SectionLabel text="Driver live status" />
             <View style={styles.driverStatusList}>{drivers.filter(onDutyToday).map(driver=>{const driverRuns=runs.filter(run=>run.driver_id===driver.id);const driverStops=stops.filter(stop=>driverRuns.some(run=>run.id===stop.run_id));const collections=driverStops.filter(stop=>stop.stop_type==='collection');const deliveries=driverStops.filter(stop=>stop.stop_type==='delivery');const location=liveLocations.find(row=>row.driver_id===driver.id);const working=driverRuns.some(run=>run.status==='active');return <View key={driver.id} style={styles.driverStatusRow}><Avatar name={driver.full_name||driver.email} size={38}/><View style={{flex:1}}><View style={styles.runTop}><Text style={styles.runDriver}>{driver.full_name||driver.email||'Driver'}</Text><Badge text={working?'On route':driverAttendance(driver.id)} tone={working?BADGE.blue:BADGE.grey}/></View><Text style={styles.runMeta}>{collections.filter(s=>s.status==='completed').length}/{collections.length} collections · {deliveries.filter(s=>s.status==='completed').length}/{deliveries.length} deliveries</Text><Text style={styles.runMeta}>{location?`${location.status?`${String(location.status).replace(/_/g,' ')} · `:''}${Number(location.latitude).toFixed(4)}, ${Number(location.longitude).toFixed(4)} · ${new Date(location.recorded_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`:'No live location today'}</Text></View><View style={styles.driverContactActions}><Pressable accessibilityLabel={`Call ${driver.full_name||'driver'}`} style={styles.driverContactButton} onPress={()=>openDriverContact('call',driver.phone_number)}><Ionicons name="call-outline" size={17} color={colors.primary}/></Pressable><Pressable accessibilityLabel={`WhatsApp ${driver.full_name||'driver'}`} style={styles.driverContactButton} onPress={()=>openDriverContact('whatsapp',driver.phone_number)}><Ionicons name="logo-whatsapp" size={17} color={colors.primary}/></Pressable></View></View>})}</View>
@@ -510,7 +527,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
                 <Pressable
                   style={[styles.assignButton, !group.run && { backgroundColor: colors.primary }, busyKey === group.route && { opacity: 0.5 }]}
                   disabled={busyKey === group.route}
-                  onPress={() => { setPickerType(group.run?.run_type || 'pickup'); setPickerFor(group); }}>
+                  onPress={() => { if (runType === 'delivery' && !group.run) { navigation.navigate('BuildRoute', {date,runType,routeName:group.route}); return; } setPickerType(runType); setPickerFor(group); }}>
                   <Text style={[styles.assignText, !group.run && { color: colors.white }]}>{group.run ? 'Reassign' : 'Assign'}</Text>
                   <Ionicons name="chevron-down" size={13} color={group.run ? colors.text : colors.white} />
                 </Pressable>
@@ -529,7 +546,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
             <Text style={styles.modalTitle}>{pickerFor?.run ? 'Reassign' : 'Assign'} {pickerFor?.route}</Text>
             <Text style={styles.modalSub}>{pickerFor ? dayLabel(pickerFor.date) : ''} · choose run type and driver</Text>
             <View style={styles.typeRow}>
-              {(['pickup', 'delivery'] as const).map((type) => (
+              {([runType] as const).map((type) => (
                 <Pressable key={type} style={[styles.typeChip, pickerType === type && styles.typeChipActive]} onPress={() => setPickerType(type)}>
                   <Text style={[styles.typeText, pickerType === type && styles.typeTextActive]}>{type}</Text>
                 </Pressable>

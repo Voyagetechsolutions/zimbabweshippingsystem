@@ -1,3 +1,4 @@
+import CollectionReconciliationScreen from '../screens/admin/CollectionReconciliationScreen';
 import PaymentProofsScreen from '../screens/admin/PaymentProofsScreen';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -21,7 +22,8 @@ import PeriodInvoicesScreen from '../screens/admin/PeriodInvoicesScreen';
 import PeriodPaymentsScreen from '../screens/admin/PeriodPaymentsScreen';
 import PeriodShipmentsScreen from '../screens/admin/PeriodShipmentsScreen';
 const Stack=createNativeStackNavigator();
-export default function FinanceWorkspaceStack(){return <Stack.Navigator screenOptions={{headerShown:false}}>
+export default function FinanceWorkspaceStack(){return <Stack.Navigator initialRouteName="Workspace" screenOptions={{headerShown:false}}>
+  <Stack.Screen name="CollectionReconciliation" component={CollectionReconciliationScreen} options={{headerShown:true,title:"Collection reconciliation"}}/>
   <Stack.Screen name="Workspace" component={FinanceWorkspaceScreen}/>
   <Stack.Screen name="Register" component={FinanceRegisterScreen}/>
   <Stack.Screen name="Expenses" component={FinanceBooksScreen}/>

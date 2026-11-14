@@ -35,7 +35,7 @@ export const FINANCE_REGISTERS: Record<FinanceRegisterKey, RegisterConfig> = {
   settings: { title: 'Finance settings', subtitle: 'Company, numbering, periods, payment terms and base currency', table: 'finance_settings', icon: 'settings-outline', primary: ['base_currency_code'], secondary: ['default_payment_terms_days','fiscal_year_start_month'] },
 };
 
-const groups: Array<{ title: string; disabled?: boolean; note?: string; entries: Array<[string, string, keyof typeof Ionicons.glyphMap, FinanceRegisterKey | 'payments' | 'invoices' | 'expenses' | 'reports' | 'customers' | 'quote_requests']> }> = [
+const groups: Array<{ title: string; disabled?: boolean; note?: string; entries: Array<[string, string, keyof typeof Ionicons.glyphMap, FinanceRegisterKey | 'payments' | 'invoices' | 'expenses' | 'reports' | 'customers' | 'quote_requests' | 'collection_reconciliation']> }> = [
   { title: 'Sales & customers', entries: [
     ['Customers','Financial accounts and activity','people-outline','customers'],
     // One quotes entry. "Quotes" and "Quote requests" were two tiles opening
@@ -43,12 +43,14 @@ const groups: Array<{ title: string; disabled?: boolean; note?: string; entries:
     ['Quotes','Price and respond to customer requests','pricetag-outline','quote_requests'],
     ['Invoices','Billing and collection','receipt-outline','invoices'],
     ['Payments','Verification and allocation','card-outline','payments'],
+    ['Collection reconciliation','Receipts, price differences and missing-price review','receipt-outline','collection_reconciliation'],
   ] },
 ];
 
 export function FinanceWorkspaceScreen() {
   const navigation = useNavigation<any>();
   const open = (target: string) => {
+    if (target === 'collection_reconciliation') return navigation.navigate('CollectionReconciliation');
     if (target === 'payments') return navigation.navigate('Periods', { mode: 'payments' });
     // The same view admin gets: invoices grouped by the collection period
     // they belong to, rather than one flat list of every invoice ever raised.

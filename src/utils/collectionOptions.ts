@@ -37,7 +37,7 @@ export const EMPTY_OFFER: CollectionOffer = {
  * Ask the server which collections this route still has open.
  *
  * The route is resolved by the caller from `app_configuration.uk_route_coverage`
- * (UK postcode prefixes) or the Ireland city map, which is the one place that
+ * (UK postcode prefixes) or configured Ireland city names, which is the one place that
  * decision is made. The server only normalises the " ROUTE" suffix, which live
  * rows spell both ways — the reason the form previously needed three queries to
  * find one row.

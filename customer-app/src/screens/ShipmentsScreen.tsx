@@ -26,6 +26,7 @@ export default function ShipmentsScreen() {
       .from('shipments')
       .select('id, tracking_number, customer_reference, status, created_at, metadata')
       .eq('user_id', session.user.id)
+      .is('deleted_at',null)
       .order('created_at', { ascending: false })
       .limit(100);
     setShipments((data as Shipment[]) || []);
@@ -41,6 +42,7 @@ export default function ShipmentsScreen() {
   const trackByNumber = async () => {
     const clean = tracking.trim();
     if (!clean) return;
+    if(!/^[A-Za-z0-9-]{3,80}$/.test(clean)){Alert.alert('Tracking number','Enter the letters, numbers and hyphens from your shipment reference.');return;}
     setSearching(true);
     try {
       const { data } = await supabase
@@ -49,7 +51,7 @@ export default function ShipmentsScreen() {
         .or(`tracking_number.eq.${clean},customer_reference.eq.${clean}`)
         .maybeSingle();
       if (data?.id) navigation.navigate('ShipmentDetail', { id: data.id });
-      else Alert.alert('Not found', 'No shipment matches that tracking number or reference. Check the number, or ask Zimmy to look it up.');
+      else navigation.navigate('Tracking',{trackingNumber:clean});
     } finally {
       setSearching(false);
     }

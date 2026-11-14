@@ -16,6 +16,7 @@ interface ScheduleRow {
 }
 
 export default function ScheduleScreen() {
+  const [dates,setDates]=useState<any[]>([]);
   const [rows, setRows] = useState<ScheduleRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -35,6 +36,8 @@ export default function ScheduleScreen() {
       setError(error.message);
       return;
     }
+    const options=await supabase.from('route_collection_dates').select('id,schedule_id,pickup_on,collection_periods(name)').eq('published',true).is('deleted_at',null).gte('pickup_on',new Date().toISOString().slice(0,10)).order('pickup_on');
+    if(options.error)setError(options.error.message);else setDates(options.data||[]);
     setRows((data as ScheduleRow[]) || []);
   }, []);
 
@@ -59,15 +62,12 @@ export default function ScheduleScreen() {
   const saveDate = async (row: ScheduleRow) => {
     setSaving(true);
     try {
-      const { error } = await supabase
-        .from('collection_schedules')
-        .update({ pickup_date: dateValue.trim() || 'Not set', updated_at: new Date().toISOString() })
-        .eq('id', row.id);
-      if (error) throw error;
-      setRows(rows.map((r) => (r.id === row.id ? { ...r, pickup_date: dateValue.trim() || 'Not set' } : r)));
+      const {error}=await supabase.rpc('admin_add_collection_date',{p_schedule_id:row.id,p_date:dateValue.trim()});
+      if(error)throw error;
+      await load();
       setEditingId(null);
     } catch (e: any) {
-      Alert.alert('Save failed', e?.message || 'Could not update the date');
+      Alert.alert('Save failed', e?.message || 'Could not publish the date');
     } finally {
       setSaving(false);
     }
@@ -112,8 +112,8 @@ export default function ScheduleScreen() {
             <View style={styles.top}>
               <Text style={styles.route}>{item.route}</Text>
               {!editing && (
-                <Pressable onPress={() => { setEditingId(item.id); setDateValue(item.pickup_date === 'Not set' ? '' : item.pickup_date); }}>
-                  <Text style={styles.editLink}>Edit date</Text>
+                <Pressable onPress={() => { setEditingId(item.id); setDateValue(''); }}>
+                  <Text style={styles.editLink}>Add date</Text>
                 </Pressable>
               )}
             </View>
@@ -121,7 +121,7 @@ export default function ScheduleScreen() {
               <View style={styles.editRow}>
                 <TextInput
                   style={styles.input} value={dateValue} onChangeText={setDateValue}
-                  placeholder="e.g. 15 August 2026" placeholderTextColor={colors.textFaint} autoFocus
+                  placeholder="YYYY-MM-DD" placeholderTextColor={colors.textFaint} autoFocus
                 />
                 <Pressable style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={() => saveDate(item)} disabled={saving}>
                   {saving ? <ActivityIndicator color={colors.white} size="small" /> : <Text style={styles.saveText}>Save</Text>}
@@ -131,10 +131,9 @@ export default function ScheduleScreen() {
                 </Pressable>
               </View>
             ) : (
-              <Text style={styles.date}>
-                Next collection: <Text style={styles.dateValue}>{item.pickup_date || 'Not set'}</Text>
-              </Text>
+              <View>{dates.filter(d=>d.schedule_id===item.id).map(d=><Text key={d.id} style={styles.date}>{d.pickup_on} · {d.collection_periods?.name}</Text>)}{!dates.some(d=>d.schedule_id===item.id)?<Text style={styles.date}>No upcoming dates published</Text>:null}</View>
             )}
+
             {item.areas?.length ? <Text style={styles.areas} numberOfLines={2}>Areas: {item.areas.join(', ')}</Text> : null}
           </View>
         );

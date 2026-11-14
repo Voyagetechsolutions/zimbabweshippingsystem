@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import {recordedInvoicePayments} from '../../../src/utils/customerPayments';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, Share, Pressable, ActivityIndicator, ImageBackground, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import QRCode from 'react-native-qrcode-svg';
 import { supabase } from '../lib/supabase';
@@ -10,10 +11,11 @@ import { FlagStripe, Card, Pill, Button, SectionTitle } from '../components/ui';
 import { Shipment, JOURNEY_STAGES, journeyIndex, itemsSummary, invoiceOf, senderOf, recipientOf, statusTone } from '../lib/shipment';
 import { buildInvoiceHtml, buildDeliveryNoteHtml, sharePdf } from '../lib/documents';
 import { money } from '../lib/format';
-import { CollectionSlot, effectiveWindow, loadSlot, slotState } from '../lib/collectionSlots';
+import { CollectionSlot, effectiveWindow, loadSlot, slotState, windowLabel } from '../lib/collectionSlots';
 import { useAppTheme, useThemedStyles } from '../context/ThemeContext';
 import { IMG } from '../img';
 import { useBusinessConfig } from '../lib/businessConfig';
+import { receiverOnlyEdit, receiverEditClosed } from '../lib/bookingEditPolicy';
 
 export default function ShipmentDetailScreen() {
   const navigation = useNavigation<any>();
@@ -26,15 +28,24 @@ export default function ShipmentDetailScreen() {
   const {palette}=useAppTheme();
   const styles = useThemedStyles(baseStyles);
   const { config: business } = useBusinessConfig();
+  // A saved edit must refresh even when Realtime is disconnected or delayed.
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    supabase.from('shipments').select('id, tracking_number, customer_reference, status, origin, destination, qr_token, collection_code, delivery_code, driver_status, collection_status, goods_description, driver_description_correction, created_at, can_modify, metadata').eq('id', id).maybeSingle().then(({data,error})=>{
+      if(!active)return;
+      if(error){Alert.alert('Could not refresh shipment',error.message);return;}
+      setShipment(data as Shipment|null);setLoading(false);
+    });
+    return()=>{active=false;};
+  },[id]));
+  // Refresh agreement after returning from the availability screen.
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    loadSlot(id).then((current) => { if (active) setSlot(current); }).catch(() => {});
+    return () => { active = false; };
+  }, [id]));
 
   useEffect(() => {
-    supabase
-      .from('shipments')
-      .select('id, tracking_number, customer_reference, status, origin, destination, qr_token, collection_code, delivery_code, driver_status, goods_description, driver_description_correction, created_at, can_modify, metadata')
-      .eq('id', id)
-      .maybeSingle()
-      .then(({ data }) => { setShipment(data as Shipment | null); setLoading(false); });
-    loadSlot(id).then(setSlot).catch(() => {});
     // A unique channel name avoids reusing a subscribed channel during Expo
     // Fast Refresh or React development-mode effect remounts.
     const channel=supabase.channel(`customer-shipment-${id}-${Date.now()}`).on('postgres_changes',{event:'UPDATE',schema:'public',table:'shipments',filter:`id=eq.${id}`},(payload)=>setShipment((current)=>current?{...current,...(payload.new as any)}:payload.new as Shipment)).subscribe();
@@ -130,18 +141,12 @@ export default function ShipmentDetailScreen() {
               <Card style={{ borderColor: pending || moved ? colors.yellow : colors.green }}>
                 <View style={styles.rowBetween}>
                   <Text style={styles.itemTitle}>
-                    {pending ? 'Collection time (optional)' : moved ? 'Your collection time changed' : 'Collection time'}
+                    Collection details
                   </Text>
                   <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
                 </View>
                 <Text style={styles.metaText}>
-                  {pending
-                    ? 'Prefer a particular time? Pick a two-hour window between 7am and 11pm. Otherwise the driver will call ahead on the day.'
-                    : state === 'customer_moved'
-                      ? `You changed your window to ${effectiveWindow(slot)} — we are re-checking the route.`
-                      : moved
-                        ? `We now plan to collect between ${effectiveWindow(slot)}.${slot?.change_reason ? ` ${slot.change_reason}` : ''} Tap to pick a different window.`
-                        : `${effectiveWindow(slot)} — tap to change it.`}
+                  {effectiveWindow(slot) ? `Planned collection window: ${effectiveWindow(slot)}` : 'The team will share your collection window after planning the route.'}
                 </Text>
               </Card>
             </Pressable>
@@ -201,10 +206,13 @@ export default function ShipmentDetailScreen() {
               </View>
               {!invoice.paid && (
                 <Text style={styles.hint}>
-                  We accept {business.payments.methods.filter((m) => m.id !== 'other_payment').map((m) => m.label.toLowerCase()).join(', ')}. For bank details contact the accounts office on {business.company.accountsPhone} and reference your tracking number, initials and surname.
+                  We accept {business.payments.methods.filter((m) => m.id !== 'other_payment' && m.id !== 'pay_on_arrival').map((m) => m.label.toLowerCase()).join(', ')}. Before each payment, confirm the payment details with the accounts office on {business.company.accountsPhone} and reference your tracking number, initials and surname.
                 </Text>
               )}
             </Card>
+            <SectionTitle text="Recorded payments" />
+            <Card>{recordedInvoicePayments(shipment.metadata?.invoice).length?recordedInvoicePayments(shipment.metadata?.invoice).map(p=><View key={p.id} style={{gap:4,paddingVertical:8}}><Text style={styles.metaText}>{money(p.amount,symbol)} · {p.method}</Text><Text style={styles.hint}>{p.date?new Date(p.date).toLocaleDateString():'Date not recorded'}{p.reference?` · ${p.reference}`:''}</Text></View>):<Text style={styles.hint}>{invoice.paid?'The office marked this invoice paid. Itemised payment records are unavailable.':'No payments recorded on this invoice yet.'}</Text>}</Card>
+
           </>
         )}
 
@@ -222,9 +230,11 @@ export default function ShipmentDetailScreen() {
 
         <SectionTitle text="Details" />
         <Card>
-          <Text style={styles.metaText}><Text style={styles.bold}>From: </Text>{sender.name || '—'}, {shipment.origin || sender.address}</Text>
+          <Text style={styles.metaText}><Text style={styles.bold}>From: </Text>{sender.name || [sender.firstName,sender.lastName].filter(Boolean).join(' ') || '—'}, {shipment.origin || sender.address}</Text>
           <Text style={styles.metaText}><Text style={styles.bold}>To: </Text>{recipient.name || '—'}, {shipment.destination || recipient.address}</Text>
           <Text style={styles.metaText}><Text style={styles.bold}>Receiver phone: </Text>{recipient.phone || '—'}</Text>
+          {(shipment.metadata?.invoice?.items || []).filter((line:any)=>!String(line.description||'').startsWith('Zimbabwe door delivery')).map((line:any,index:number)=><Text key={index} style={styles.metaText}>{line.quantity} × {line.description || line.item}</Text>)}
+          {Boolean(shipment.metadata?.pricing?.paymentMethod)&&<Text style={styles.metaText}><Text style={styles.bold}>Payment method: </Text>{shipment.metadata.pricing.paymentMethod}</Text>}
           {Boolean(goodsDescription) && <Text style={styles.metaText}><Text style={styles.bold}>Goods: </Text>{goodsDescription}</Text>}
           {Boolean(driverCorrection) && <Text style={[styles.metaText, { color: '#b45309' }]}><Text style={styles.bold}>Driver correction: </Text>{driverCorrection}</Text>}
         </Card>
@@ -275,13 +285,13 @@ export default function ShipmentDetailScreen() {
         )}
 
         <Button title="Need help? Ask Zimmy" variant="outline" onPress={() => navigation.navigate('Tabs', { screen: 'Zimmy', params: { prefill: `I need help with my shipment ${shipment.tracking_number}` } })} />
-        {stage === 0 && (shipment.metadata?.confirmation?.confirmedAt ? (
+        {receiverEditClosed(shipment) ? (
           <Text style={[styles.metaText, { marginTop: spacing.sm }]}>
-            Our team has confirmed this booking with you, so the details are now locked in. Message us if anything still needs changing.
+            Delivery has started or this booking is closed. Contact the team if receiver details need correcting.
           </Text>
         ) : (
-          <Button title="Edit booking details" variant="outline" onPress={() => navigation.navigate('EditShipment', { id: shipment.id })} style={{marginTop:spacing.sm}} />
-        ))}
+          <Button title={receiverOnlyEdit(shipment) ? 'Edit receiver details' : 'Edit booking details'} variant="outline" onPress={() => navigation.navigate('EditShipment', { id: shipment.id })} style={{marginTop:spacing.sm}} />
+        )}
         <Button title="Invoices & payment proof" variant="outline" onPress={()=>navigation.navigate('Billing')} style={{marginTop:spacing.sm}}/>
         {stage>=1?<Button title="Rate driver and service" variant="outline" onPress={()=>navigation.navigate('Feedback')} style={{marginTop:spacing.sm}}/>:null}
       </ScrollView>

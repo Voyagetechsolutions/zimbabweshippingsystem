@@ -81,6 +81,14 @@ describe('time windows', () => {
 });
 
 describe('collection slots', () => {
+  it('requires fresh acceptance and does not confuse being told with agreeing', () => {
+    const moved = slot({ requested_at: '2026-09-13T10:00:00Z', requested_start: '09:00', requested_end: '11:00',
+      dispatch_start: '13:00', dispatch_end: '15:00', dispatch_set_at: '2026-09-14T10:00:00Z', customer_informed_at: '2026-09-14T11:00:00Z' });
+    expect(slotState(moved)).toBe('dispatch_moved_told');
+    expect(slotState({ ...moved, customer_accepted_at: '2026-09-14T12:00:00Z' })).toBe('scheduled');
+    expect(slotState({ ...moved, customer_accepted_at: '2026-09-14T12:00:00Z', dispatch_set_at: '2026-09-14T13:00:00Z' })).toBe('dispatch_moved_untold');
+    expect(slotState({ ...moved, customer_accepted_at: '2026-09-14T12:00:00Z', requested_at: '2026-09-14T13:00:00Z' })).toBe('customer_moved');
+  });
   it('derives the contact obligation from the timestamps', () => {
     expect(slotState(slot({}))).toBe('awaiting_customer');
     expect(slotState(slot({ requested_at: '2026-09-13T10:00:00Z', requested_start: '09:00:00', requested_end: '11:00:00' })))

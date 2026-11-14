@@ -1,3 +1,5 @@
+import PendingCollectionsScreen from '../screens/PendingCollectionsScreen';
+import CompletedCollectionsScreen from '../screens/CompletedCollectionsScreen';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import CollectionScannerScreen from '../screens/CollectionScannerScreen';
@@ -22,6 +24,8 @@ export default function DriverRunStack() {
     <Stack.Screen name="RoutePlan" component={DriverRouteScreen} options={{ headerShown: false }} />
     <Stack.Screen name="FindShipment" component={DriverSearchScreen} options={{ headerShown: false }} />
     <Stack.Screen name="ReportIssue" component={DriverReportIssueScreen} options={{ headerShown: false }} />
+    <Stack.Screen name="PendingCollections" component={PendingCollectionsScreen} options={{title:"Pending collection sync"}} />
+      <Stack.Screen name="CompletedCollections" component={CompletedCollectionsScreen} options={{ title: 'Completed collections' }} />
     <Stack.Screen name="StopWorkflow" component={CollectionScannerScreen as any} options={{ title: 'Proof of Collection' }} />
   </Stack.Navigator>;
 }

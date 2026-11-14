@@ -18,7 +18,10 @@
     },
     "production": {
       "autoIncrement": true,
-      "environment": "production"
+      "environment": "production",
+      "android": {
+        "buildType": "apk"
+      }
     },
     "ios-simulator": {
       "distribution": "internal",

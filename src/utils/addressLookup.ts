@@ -1,3 +1,4 @@
+import {addressMatchesCountry} from './bookingEntry';
 /**
  * Address and postcode lookup for the UK (incl. Scotland and Northern Ireland)
  * and Ireland.
@@ -167,7 +168,7 @@ const PHOTON_ENDPOINT = 'https://photon.komoot.io/api/';
  */
 export const searchAddresses = async (
   query: string,
-  options: { near?: { latitude: number; longitude: number } | null; limit?: number } = {},
+  options: { near?: { latitude: number; longitude: number } | null; limit?: number; country?:string } = {},
 ): Promise<AddressSuggestion[]> => {
   const trimmed = query.trim();
   if (trimmed.length < 3) return [];
@@ -193,6 +194,7 @@ export const searchAddresses = async (
         const p = feature?.properties || {};
         // Only GB and Ireland are serviceable origins.
         if (p.countrycode && !['GB', 'IE'].includes(String(p.countrycode).toUpperCase())) return null;
+        if(!addressMatchesCountry(options.country,p.countrycode,p.postcode))return null;
 
         const street = [p.housenumber, p.street || p.name].filter(Boolean).join(' ').trim();
         if (!street) return null;

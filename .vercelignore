@@ -1,0 +1,21 @@
+staff-app/
+deliverables/
+tmp/
+store-assets/
+poster-output/
+output/
+docs/
+tools/
+/supabase/
+whatsapp-bot/
+old whatsapp bots/
+customer-app/assets/
+customer-app/
+customer-app/node_modules/
+customer-app/.expo/
+customer-app/dist*/
+**/google-service-account.json
+**/.env*
+**/*.apk
+**/*.aab
+**/*.ipa

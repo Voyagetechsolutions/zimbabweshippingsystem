@@ -162,10 +162,11 @@ export function prefillLineCount(s: Shipment): number {
 
 export function calculateTotals(inv: InvoiceData) {
   const items = inv.items || [];
-  const subtotal = items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0);
+  const rawSubtotal = items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0);
+  const subtotal = Math.round((rawSubtotal + Number.EPSILON) * 100) / 100;
   const discount = Number(inv.discount) || 0;
   const taxable = Math.max(0, subtotal - discount);
-  const tax = taxable * ((Number(inv.taxRate) || 0) / 100);
+  const tax = Math.round((taxable * ((Number(inv.taxRate) || 0) / 100) + Number.EPSILON) * 100) / 100;
   const total = taxable + tax;
   return { subtotal, discount, tax, total };
 }

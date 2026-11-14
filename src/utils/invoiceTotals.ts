@@ -53,13 +53,14 @@ export function hasStoredInvoice(shipment: { metadata?: unknown } | null | undef
 }
 
 export function calculateInvoiceTotals(invoice: InvoiceLike) {
-  const subtotal = (invoice.items || []).reduce(
+  const rawSubtotal = (invoice.items || []).reduce(
     (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0),
     0,
   );
+  const subtotal = Math.round((rawSubtotal + Number.EPSILON) * 100) / 100;
   const discount = Number(invoice.discount) || 0;
   const taxable = Math.max(0, subtotal - discount);
-  const tax = taxable * ((Number(invoice.taxRate) || 0) / 100);
+  const tax = Math.round((taxable * ((Number(invoice.taxRate) || 0) / 100) + Number.EPSILON) * 100) / 100;
   return { subtotal, discount, tax, total: taxable + tax };
 }
 

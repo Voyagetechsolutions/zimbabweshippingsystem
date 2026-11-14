@@ -34,11 +34,11 @@ interface DeliveryNoteOverrides {
   refNumber?: string;
   date?: string;          // header "Date" (yyyy-MM-dd)
   deliveryDate?: string;  // optional separate delivery date (yyyy-MM-dd)
-  itemDescriptions?: Record<string, string>; // line-item index → description (legacy)
-  itemNames?: Record<string, string>;        // line-item index → item label (legacy)
+  itemDescriptions?: Record<string, string>; // line-item index â†’ description (legacy)
+  itemNames?: Record<string, string>;        // line-item index â†’ item label (legacy)
   items?: NoteItem[];     // full item list (supports add/remove); seals and the
                           // delivery row are rows here, not separate flags
-  paid?: boolean;         // red PAID stamp — only when the invoice is stamped and settled
+  paid?: boolean;         // red PAID stamp â€” only when the invoice is stamped and settled
   // Shipper / recipient (any field can be corrected on the note)
   senderName?: string;
   senderPhone?: string;
@@ -56,7 +56,7 @@ function getOverrides(s: Shipment): DeliveryNoteOverrides {
   return (s.metadata?.deliveryNoteOverrides as DeliveryNoteOverrides) || {};
 }
 
-// ── helpers ──────────────────────────────────────────────────────────────────
+// â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function getSenderName(s: Shipment) {
   const m = s.metadata || {};
@@ -116,7 +116,7 @@ function getSenderAddress(s: Shipment) {
   const src = m.sender || m.senderDetails || {};
   if (src.address) parts.push(src.address);
   if (src.city) parts.push(src.city);
-  // Postcode intentionally omitted — not useful to the courier.
+  // Postcode intentionally omitted â€” not useful to the courier.
   if (src.country) parts.push(src.country);
   return parts.length ? parts : [s.origin || 'Ireland'];
 }
@@ -178,7 +178,7 @@ function getDestinationCity(s: Shipment): string {
 }
 
 // Free-text booking lines ("3x boxes of clothes") carry their own count, which is
-// the physical count the driver has to load — not the invoice's billed quantity.
+// the physical count the driver has to load â€” not the invoice's billed quantity.
 const ITEM_LABELS: Array<[RegExp, string, string]> = [
   [/\bbarrel/i, 'DRUMS', 'drum'],
   [/\bdrum/i, 'DRUMS', 'drum'],
@@ -198,7 +198,7 @@ const ITEM_LABELS: Array<[RegExp, string, string]> = [
 ];
 
 function classifyFreeText(text: string): { item: string; uom: string; qty: string; description: string } {
-  const leading = text.match(/^\s*(\d{1,3})\s*(?:x|×|\*)?\s+/i);
+  const leading = text.match(/^\s*(\d{1,3})\s*(?:x|Ã—|\*)?\s+/i);
   const qty = leading ? leading[1] : '1';
   const rest = leading ? text.slice(leading[0].length).trim() : text.trim();
   const match = ITEM_LABELS.find(([re]) => re.test(rest));
@@ -226,15 +226,15 @@ function buildLineItems(s: Shipment): NoteItem[] {
   const drumQty = Number(
     ship.drums ?? ship.drumQuantity ?? (ship.includeDrums ? ship.quantity : 0) ?? 0,
   );
-  // Drums we supplied at collection are the same physical drums being carried —
+  // Drums we supplied at collection are the same physical drums being carried â€”
   // counted once, noted in the description rather than billed as a second row.
   const purchased = itemsMeta.purchasedDrums;
   const suppliedQty = Number(purchased?.quantity ?? 0);
   const suppliedLabel = purchased?.type === 'metal' ? 'metal drum' : 'plastic barrel';
   const totalDrums = drumQty > 0 ? drumQty : suppliedQty;
   if (totalDrums > 0) {
-    const notes = [drumsDescription || '200–220L drum'];
-    if (suppliedQty > 0) notes.push(`${suppliedQty} × ${suppliedLabel} supplied at collection`);
+    const notes = [drumsDescription || '200â€“220L drum'];
+    if (suppliedQty > 0) notes.push(`${suppliedQty} Ã— ${suppliedLabel} supplied at collection`);
     rows.push({
       item: 'DRUMS',
       description: notes.join('. '),
@@ -253,7 +253,7 @@ function buildLineItems(s: Shipment): NoteItem[] {
     });
   }
 
-  // Custom-quote items (free text from booking) — split into one row per item so
+  // Custom-quote items (free text from booking) â€” split into one row per item so
   // the courier can tick each off. We split on newlines, semicolons and " + " to
   // respect natural list formatting; commas are left alone (they appear in
   // sentences like "1 box of clothes, books and shoes").
@@ -303,7 +303,7 @@ function buildLineItems(s: Shipment): NoteItem[] {
 }
 
 // Ref # = first 3 letters of sender name + last 4 digits of their phone.
-// Example: John Smith / +353 87 123 4567 → JOH-4567
+// Example: John Smith / +353 87 123 4567 â†’ JOH-4567
 function buildRefNumber(s: Shipment) {
   const override = getOverrides(s).refNumber;
   if (override && override.trim()) return override.trim();
@@ -321,7 +321,7 @@ function buildRefNumber(s: Shipment) {
   return `REF-${trackingTail}`;
 }
 
-// ── Delivery Note print template ─────────────────────────────────────────────
+// â”€â”€ Delivery Note print template â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipment; overrides?: DeliveryNoteOverrides }>(
   ({ shipment, overrides: overridesProp }, ref) => {
@@ -374,7 +374,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           boxSizing: 'border-box',
         }}
       >
-        {/* ── Header ── */}
+        {/* â”€â”€ Header â”€â”€ */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '32px' }}>
           {/* Logo */}
           <img
@@ -397,10 +397,10 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           </div>
         </div>
 
-        {/* ── Divider ── */}
+        {/* â”€â”€ Divider â”€â”€ */}
         <div style={{ borderTop: '2px solid #111', marginBottom: '24px' }} />
 
-        {/* ── Shipper / Recipient ── */}
+        {/* â”€â”€ Shipper / Recipient â”€â”€ */}
         <div style={{ display: 'flex', gap: '40px', marginBottom: '32px' }}>
           {/* Shipper */}
           <div style={{ flex: 1 }}>
@@ -452,7 +452,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           </div>
         )}
 
-        {/* ── Items — no prices anywhere on a delivery note ── */}
+        {/* â”€â”€ Items â€” no prices anywhere on a delivery note â”€â”€ */}
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
           <thead>
             <tr style={{ backgroundColor: '#2563eb', color: '#fff' }}>
@@ -481,7 +481,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           </tbody>
         </table>
 
-        {/* ── Footer — the PAID stamp only when the invoice itself is stamped ── */}
+        {/* â”€â”€ Footer â€” the PAID stamp only when the invoice itself is stamped â”€â”€ */}
         <div style={{ marginTop: '40px', display: 'flex', alignItems: 'flex-end', minHeight: '64px' }}>
           {paid && (
             <div style={{
@@ -499,7 +499,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           )}
         </div>
         <div style={{ marginTop: '16px', borderTop: '1px solid #ddd', paddingTop: '16px', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#888' }}>
-          <span>Zimbabwe Shipping — Ireland Branch</span>
+          <span>Zimbabwe Shipping â€” Ireland Branch</span>
           <span>Tracking: {tracking}</span>
           <span>Generated: {format(new Date(), 'dd/MM/yyyy HH:mm')}</span>
         </div>
@@ -509,7 +509,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
 );
 DeliveryNoteTemplate.displayName = 'DeliveryNoteTemplate';
 
-// ── Main component ────────────────────────────────────────────────────────────
+// â”€â”€ Main component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface EditDraft {
   refNumber: string;
@@ -615,7 +615,7 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
       tracking: draft.tracking,
     };
 
-    const newMetadata = { ...(shipment.metadata || {}), deliveryNoteOverrides: overrides };
+    const newMetadata = JSON.parse(JSON.stringify({ ...(shipment.metadata || {}), deliveryNoteOverrides: overrides }));
 
     const { error } = await supabase
       .from('shipments')
@@ -684,7 +684,7 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Delivery Note — Ref {buildRefNumber(shipment)}</DialogTitle>
+          <DialogTitle>Delivery Note â€” Ref {buildRefNumber(shipment)}</DialogTitle>
           <DialogDescription>
             Office copy for {shipment.tracking_number}. Not for customer distribution.
           </DialogDescription>
@@ -841,14 +841,14 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
                 />
                 <span className="text-sm">
                   Invoice is stamped Paid
-                  <span className="text-muted-foreground"> — only when the invoice shows the red stamp and a zero balance</span>
+                  <span className="text-muted-foreground"> â€” only when the invoice shows the red stamp and a zero balance</span>
                 </span>
               </label>
             </div>
 
             <div className="space-y-2">
               <label className="text-xs font-medium text-muted-foreground">
-                Items — the last row is the delivery (or self-collection) row
+                Items â€” the last row is the delivery (or self-collection) row
               </label>
               {draft.items.map((it, i) => (
                 <div key={i} className="space-y-1 rounded-md border p-2 bg-background">
@@ -929,7 +929,7 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
               </Button>
               <Button onClick={handleSave} disabled={isSaving} className="bg-green-600 hover:bg-green-700">
                 {isSaving
-                  ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving…</>
+                  ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Savingâ€¦</>
                   : <><Save className="h-4 w-4 mr-2" />Save</>
                 }
               </Button>
@@ -948,7 +948,7 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
               </Button>
               <Button onClick={handleDownload} disabled={isGenerating} className="bg-green-600 hover:bg-green-700">
                 {isGenerating
-                  ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Generating…</>
+                  ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Generatingâ€¦</>
                   : <><Download className="h-4 w-4 mr-2" />Download PDF</>
                 }
               </Button>

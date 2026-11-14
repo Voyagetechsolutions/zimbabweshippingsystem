@@ -1,3 +1,4 @@
+import { readyForZimbabweDelivery, deliveryCustomerName, deliveryDestination, deliveryRecipient, rescheduleDateProblem } from '../../../../src/utils/runPlanning';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
@@ -38,6 +39,7 @@ type Shipment = {
   collection_schedule_id: string | null;
   collection_run_id: string | null;
   status: string | null;
+  destination: string | null;
   pickup_latitude: number | null;
   pickup_longitude: number | null;
   metadata: any;
@@ -50,21 +52,21 @@ const COUNTRY_FILTERS = ['All', 'United Kingdom', 'Ireland'] as const;
 type CountryFilter = typeof COUNTRY_FILTERS[number];
 
 const senderOf = (s: Shipment) => s.metadata?.sender || s.metadata?.senderDetails || {};
-function customerName(s: Shipment) {
+function collectionCustomerName(s: Shipment) {
   const p = senderOf(s);
   return [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || p.name || 'Collection customer';
 }
-function addressOf(s: Shipment) {
+function collectionAddressOf(s: Shipment) {
   const p = senderOf(s);
   return [p.address, p.city, p.postcode || p.postalCode].filter(Boolean).join(', ');
 }
-function countryOf(s: Shipment) {
+function collectionCountryOf(s: Shipment) {
   const raw = String(senderOf(s).country || s.metadata?.collection?.country || '').toLowerCase();
   if (raw.includes('ireland')) return 'Ireland';
   if (raw) return 'United Kingdom';
   return 'Unknown';
 }
-const routeOf = (s: Shipment) => String(s.metadata?.collection?.route || '').trim();
+const collectionRouteOf = (s: Shipment) => String(s.metadata?.collection?.route || '').trim();
 
 /** "09:00" or "9" or "930" → minutes past midnight, or null if unusable. */
 function parseTime(value: string): number | null {
@@ -87,8 +89,14 @@ function windowStamp(runDate: string, value: string): string | null {
 }
 
 export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
+  const delivery = route?.params?.runType === 'delivery';
+  const runType = delivery ? 'delivery' : 'pickup';
+  const customerName = (s: Shipment) => delivery ? deliveryCustomerName(s) : collectionCustomerName(s);
+  const addressOf = (s: Shipment) => delivery ? deliveryDestination(s) : collectionAddressOf(s);
+  const countryOf = (s: Shipment) => delivery ? 'Zimbabwe' : collectionCountryOf(s);
+  const routeOf = (s: Shipment) => delivery ? String(s.metadata?.delivery?.route || deliveryRecipient(s).city || '') : collectionRouteOf(s);
   const { session } = useAuth();
-  const runDate: string = route?.params?.date || new Date().toISOString().slice(0, 10);
+  const [runDate,setRunDate] = useState<string>(route?.params?.date || new Date().toISOString().slice(0, 10));
   // Opened from a collection group: work only that group. Opened from the
   // dispatch board with no group, every open collection is offered — which is
   // how an unassigned booking gets placed onto a route by hand.
@@ -103,8 +111,8 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [slots, setSlots] = useState<Record<string, CollectionSlot>>({});
 
-  const [routeName, setRouteName] = useState(runRoute || '');
-  const [driverId, setDriverId] = useState<string | null>(null);
+  const [routeName, setRouteName] = useState(runRoute || route?.params?.routeName || '');
+  const [driverId, setDriverId] = useState<string | null>(route?.params?.driverId || null);
   const [country, setCountry] = useState<CountryFilter>('All');
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Record<string, Pick>>({});
@@ -116,39 +124,37 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
     try {
       const [shipmentResult, scheduleResult, driverResult] = await Promise.all([
         supabase.from('shipments')
-          .select('id,tracking_number,customer_reference,collection_status,collection_schedule_id,collection_run_id,status,pickup_latitude,pickup_longitude,metadata')
+          .select('id,tracking_number,customer_reference,collection_status,collection_schedule_id,collection_run_id,status,destination,pickup_latitude,pickup_longitude,metadata')
           .is('deleted_at', null).limit(1000),
         supabase.from('collection_schedules').select('id,route,country,pickup_date').limit(300),
-        supabase.from('profiles').select('id,full_name,email,role,driver_type')
+        supabase.from('profiles').select('id,full_name,email,role,driver_type,staff_active,on_leave,is_admin')
           .or('role.eq.driver,role.eq.admin,role.eq.logistics,is_admin.eq.true').order('full_name'),
       ]);
       if (shipmentResult.error) throw shipmentResult.error;
       // `collection_status` is stale across this data — plenty of shipments it
       // still calls uncollected are already In Transit or Delivered — so the
       // real status is what decides whether something is route material.
-      const pending = ((shipmentResult.data as Shipment[]) || [])
-        .filter((s) => String(s.collection_status || 'Awaiting Collection') !== 'Collected')
-        .filter((s) => ['booking confirmed', 'confirmed', 'pending'].includes(String(s.status || '').toLowerCase()));
+      const pending = ((shipmentResult.data as Shipment[]) || []).filter(s => delivery ? readyForZimbabweDelivery(s) : String(s.collection_status || '') !== 'Collected' && ['booking confirmed','confirmed','pending'].includes(String(s.status || '').toLowerCase()));
       setShipments(runId ? pending.filter((s) => s.collection_run_id === runId) : pending);
       setSchedules(scheduleResult.error ? [] : ((scheduleResult.data as ScheduleRow[]) || []));
-      setDrivers(driverResult.error ? [] : ((driverResult.data as Driver[]) || []));
+      setDrivers(driverResult.error ? [] : ((driverResult.data as any[]) || []).filter(d => d.staff_active !== false && !d.on_leave && (!d.driver_type || d.driver_type === 'both' || d.driver_type === runType || d.is_admin || d.role === 'admin' || d.role === 'logistics')));
 
       const open = ((shipmentResult.data as Shipment[]) || [])
         .filter((s) => String(s.collection_status || 'Awaiting Collection') !== 'Collected');
-      setSlots(await loadSlots(open.map((s) => s.id)).catch(() => ({})));
+      setSlots(delivery ? {} : await loadSlots(open.map((s) => s.id)).catch(() => ({})));
     } catch (e: any) {
       setError(e?.message || 'Could not load open collections.');
     }
-  }, [runId]);
+  }, [runId, delivery]);
 
   useEffect(() => { (async () => { await load(); setLoading(false); })(); }, [load]);
 
   const routeOptions = useMemo(() => {
     const names = new Set<string>();
-    for (const s of schedules) if (s.route) names.add(s.route.trim());
+    for (const s of delivery ? [] : schedules) if (s.route) names.add(s.route.trim());
     for (const s of shipments) { const r = routeOf(s); if (r && r !== 'To be assigned') names.add(r); }
     return [...names].sort();
-  }, [schedules, shipments]);
+  }, [schedules, shipments, delivery]);
 
   const visible = useMemo(() => {
     const text = query.trim().toLowerCase();
@@ -161,7 +167,7 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
       })
       .sort((a, b) => customerName(a).localeCompare(customerName(b)))
       .slice(0, 120);
-  }, [country, query, shipments]);
+  }, [country, query, shipments, delivery]);
 
   const pickedIds = Object.keys(picked);
   const toggle = (id: string) => setPicked((current) => {
@@ -178,6 +184,7 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
     setPicked((current) => ({ ...current, [id]: { ...current[id], [part]: value } }));
 
   const create = async () => {
+    const dateProblem = rescheduleDateProblem(runDate); if(dateProblem){Alert.alert('Choose a valid date',dateProblem);return;}
     if (!routeName.trim()) { Alert.alert('Name the route', 'Give this route a name so drivers and the board can identify it.'); return; }
     if (!driverId) { Alert.alert('Choose a driver', 'A route needs the driver who will work it.'); return; }
     if (!pickedIds.length) { Alert.alert('Add collections', 'Select at least one collection to put on the route.'); return; }
@@ -194,78 +201,17 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
 
     setSaving(true);
     try {
-      // One run per driver per day is a database rule, so an existing run for
-      // this driver is extended rather than duplicated.
-      const existing = await supabase.from('driver_runs')
-        .select('id,status').eq('driver_id', driverId).eq('run_date', runDate).maybeSingle();
-      let driverRunId = existing.data?.id as string | undefined;
-      if (!driverRunId) {
-        const created = await supabase.from('driver_runs').insert({
-          driver_id: driverId,
-          run_date: runDate,
-          status: 'planned',
-          // driver_runs.run_type is ('pickup','delivery') - a collection run
-          // is a pickup run. Stops carry the 'collection' stop_type.
-          run_type: 'pickup',
-          route_name: routeName.trim(),
-          created_by: session?.user.id ?? null,
-        }).select('id').single();
-        if (created.error) throw created.error;
-        driverRunId = created.data.id as string;
-      } else {
-        // Reusing a cancelled or finished run must reopen it: the driver app
-        // skips cancelled runs, so stops added to one would never be seen.
-        const reopen = ['cancelled', 'completed'].includes(String((existing.data as any)?.status));
-        await supabase.from('driver_runs')
-          .update(reopen
-            ? { route_name: routeName.trim(), status: 'planned', completed_at: null }
-            : { route_name: routeName.trim() })
-          .eq('id', driverRunId);
-      }
-
-      // Tie the driver's run back to the collection group, so the groups board
-      // shows who is on it instead of "No driver" forever.
-      if (runId) {
-        await supabase.from('collection_runs')
-          .update({ driver_run_id: driverRunId, status: 'active' }).eq('id', runId);
-      }
-
-      const current = await supabase.from('driver_run_stops')
-        .select('shipment_id,stop_order').eq('run_id', driverRunId);
-      if (current.error) throw current.error;
-      const already = new Set((current.data || []).map((r: any) => r.shipment_id));
-      let order = (current.data || []).reduce((max: number, r: any) => Math.max(max, Number(r.stop_order) || 0), 0);
-
-      const rows = pickedIds.filter((id) => !already.has(id)).map((id) => {
-        const shipment = shipments.find((s) => s.id === id)!;
-        const win = picked[id];
-        order += 1;
-        return {
-          run_id: driverRunId,
-          shipment_id: id,
-          stop_order: order,
-          stop_type: 'collection',
-          status: 'planned',
-          address: addressOf(shipment) || null,
-          latitude: shipment.pickup_latitude,
-          longitude: shipment.pickup_longitude,
-          recipient_name: customerName(shipment),
-          time_window_start: windowStamp(runDate, win.from),
-          time_window_end: windowStamp(runDate, win.to),
-        };
-      });
-
-      const skipped = pickedIds.length - rows.length;
-      if (rows.length) {
-        const inserted = await supabase.from('driver_run_stops').insert(rows);
-        if (inserted.error) throw inserted.error;
-      }
+      const planned=await supabase.rpc(delivery ? 'admin_plan_delivery_run' : 'admin_plan_collection_run',{p_driver_id:driverId,p_date:runDate,p_route:routeName.trim(),p_shipment_ids:pickedIds,p_run_id:route?.params?.driverRunId || null});
+      if(planned.error)throw planned.error;
+      const driverRunId=planned.data as string;
+      if(runId && !delivery){const grouped=await supabase.from('collection_runs').update({driver_run_id:driverRunId,status:'active'}).eq('id',runId);if(grouped.error)throw grouped.error;}
+      const rows=pickedIds;const skipped=0;
 
       // The stop carries the window for the driver; the slot carries it for the
       // customer. Writing the slot is what notifies anyone being moved off the
       // time they chose, and what puts the "call them" obligation on the run.
       const moved: string[] = [];
-      for (const id of pickedIds) {
+      for (const id of delivery ? [] : pickedIds) {
         const win = picked[id];
         if (!win.from.trim() || !win.to.trim()) continue;
         try {
@@ -280,8 +226,8 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
       }
 
       Alert.alert(
-        'Route created',
-        `${rows.length} collection${rows.length === 1 ? '' : 's'} added to ${routeName.trim()}.`
+        delivery ? 'Delivery route created' : 'Collection route created',
+        `${rows.length} ${delivery ? 'delivery' : 'collection'}${rows.length === 1 ? '' : 's'} added to ${routeName.trim()}.`
           + (skipped ? ` ${skipped} were already on this driver's run.` : '')
           + (moved.length
             ? `
@@ -310,20 +256,22 @@ ${moved.length} customer${moved.length === 1 ? ' was' : 's were'} moved off the 
           </Pressable>
           <View style={{ flex: 1 }}>
             <Text style={styles.eyebrow}>DISPATCH</Text>
-            <Text style={styles.title}>{runRoute || 'Build a route'}</Text>
+            <Text style={styles.title}>{runRoute || (delivery ? 'Build a Zimbabwe delivery route' : 'Build a collection route')}</Text>
             <Text style={styles.subtitle}>
               {new Date(`${runDate}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
-              {runId ? ` · this group only` : ' · all open collections'}
+              {runId ? ` · this group only` : delivery ? ' · goods in Zimbabwe' : ' · all open collections'}
             </Text>
           </View>
         </View>
 
         {error ? <EmptyState icon="cloud-offline-outline" title="Could not load collections" text={error} /> : null}
 
+        <SectionLabel text={delivery ? "Delivery run date (YYYY-MM-DD)" : "Collection run date (YYYY-MM-DD)"} />
+        <TextInput style={styles.input} value={runDate} editable={!route?.params?.driverRunId} onChangeText={setRunDate} placeholder="2026-10-15"/>
         <SectionLabel text="Route name" />
         <TextInput
           style={styles.input} value={routeName} onChangeText={setRouteName}
-          placeholder="e.g. DUBLIN CITY" placeholderTextColor={colors.textFaint} autoCapitalize="characters"
+          placeholder={delivery ? "e.g. BULAWAYO CITY" : "e.g. DUBLIN CITY"} placeholderTextColor={colors.textFaint} autoCapitalize="characters"
         />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {routeOptions.map((name) => (
@@ -340,16 +288,16 @@ ${moved.length} customer${moved.length === 1 ? ' was' : 's were'} moved off the 
               <Avatar name={d.full_name || d.email} size={34} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.driverName}>{d.full_name || d.email || 'Driver'}</Text>
-                <Text style={styles.driverMeta}>{(d.driver_type || 'both') === 'delivery' ? 'Delivery driver' : 'Collection driver'}</Text>
+                <Text style={styles.driverMeta}>{d.role === 'admin' || d.role === 'logistics' || !d.driver_type || d.driver_type === 'both' ? 'Collection and delivery cover' : d.driver_type === 'delivery' ? 'Delivery driver' : 'Collection driver'}</Text>
               </View>
               <Ionicons name={driverId === d.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={driverId === d.id ? colors.primary : colors.textFaint} />
             </Pressable>
           ))}
         </View>
 
-        <SectionLabel text={`Collections${pickedIds.length ? ` · ${pickedIds.length} selected` : ''}`} />
+        <SectionLabel text={`${delivery ? 'Deliveries' : 'Collections'}${pickedIds.length ? ` · ${pickedIds.length} selected` : ''}`} />
         <View style={styles.filterRow}>
-          {COUNTRY_FILTERS.map((option) => (
+          {(delivery ? ['All'] as const : COUNTRY_FILTERS).map((option) => (
             <Pressable accessibilityRole="button" key={option} style={[styles.filter, country === option && styles.filterActive]} onPress={() => setCountry(option)}>
               <Text style={[styles.filterText, country === option && styles.filterTextActive]}>{option === 'United Kingdom' ? 'UK' : option.toUpperCase()}</Text>
             </Pressable>
@@ -358,7 +306,7 @@ ${moved.length} customer${moved.length === 1 ? ' was' : 's were'} moved off the 
         <SearchBar value={query} onChange={setQuery} placeholder="Customer, reference, address or route" />
 
         {visible.length === 0 ? (
-          <EmptyState icon="cube-outline" title="No open collections" text="Every booking matching this filter has already been collected." />
+          <EmptyState icon="cube-outline" title={delivery ? "No goods ready in Zimbabwe" : "No open collections"} text={delivery ? "Mark goods as Zim Warehouse once they arrive, then plan their delivery." : "Every booking matching this filter has already been collected."} />
         ) : visible.map((s) => {
           const selected = Boolean(picked[s.id]);
           const slot = slots[s.id];
@@ -377,7 +325,7 @@ ${moved.length} customer${moved.length === 1 ? ' was' : 's were'} moved off the 
                   <Text style={styles.collectionName}>{customerName(s)}</Text>
                   <Text style={styles.collectionMeta}>{s.customer_reference || s.tracking_number || '—'} · {countryOf(s)}{routeOf(s) ? ` · ${routeOf(s)}` : ''}</Text>
                   <Text style={styles.collectionAddress} numberOfLines={2}>{addressOf(s) || 'No address recorded'}</Text>
-                  <View style={styles.askedRow}>
+                  {!delivery ? <View style={styles.askedRow}>
                     <Ionicons
                       name={asked ? 'time' : slot?.requested_flexible ? 'infinite' : 'help-circle-outline'}
                       size={13}
@@ -386,10 +334,10 @@ ${moved.length} customer${moved.length === 1 ? ' was' : 's were'} moved off the 
                     <Text style={[styles.askedText, (asked || slot?.requested_flexible) && { color: colors.primaryDark }]}>
                       {slot?.requested_at ? `Customer asked for ${requestedLabel(slot)}` : 'No time chosen yet'}
                     </Text>
-                  </View>
+                  </View> : null}
                 </View>
               </Pressable>
-              {selected ? (
+              {selected && !delivery ? (
                 <>
                   <View style={styles.windowRow}>
                     <Text style={styles.windowLabel}>COLLECT</Text>
@@ -451,7 +399,7 @@ ${moved.length} customer${moved.length === 1 ? ' was' : 's were'} moved off the 
       </ScrollView>
 
       <View style={styles.footer}>
-        <Text style={styles.footerCount}>{pickedIds.length} collection{pickedIds.length === 1 ? '' : 's'} selected</Text>
+        <Text style={styles.footerCount}>{pickedIds.length} {delivery ? 'delivery' : 'collection'}{pickedIds.length === 1 ? '' : 's'} selected</Text>
         <Pressable accessibilityRole="button" style={[styles.create, saving && { opacity: 0.6 }]} onPress={create} disabled={saving}>
           {saving ? <ActivityIndicator color={colors.white} /> : <>
             <Ionicons name="add-circle-outline" size={19} color={colors.white} />

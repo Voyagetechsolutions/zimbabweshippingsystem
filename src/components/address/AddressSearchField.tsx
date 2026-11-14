@@ -1,3 +1,4 @@
+import { BookingFieldError } from '@/components/booking/BookingFeedback';
 import React, { useEffect, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -15,6 +16,8 @@ interface AddressSearchFieldProps {
   id?: string;
   placeholder?: string;
   hint?: string;
+  validationMessage?: string;
+  country?:string;
 }
 
 /**
@@ -31,6 +34,8 @@ const AddressSearchField: React.FC<AddressSearchFieldProps> = ({
   id = 'address',
   placeholder = 'Start typing your street…',
   hint,
+  validationMessage,
+  country,
 }) => {
   const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
   const [open, setOpen] = useState(false);
@@ -52,7 +57,7 @@ const AddressSearchField: React.FC<AddressSearchFieldProps> = ({
     let cancelled = false;
     setSearching(true);
     const timer = setTimeout(async () => {
-      const results = await searchAddresses(value, { near });
+      const results = await searchAddresses(value, { near,country });
       if (cancelled) return;
       setSuggestions(results);
       setSearching(false);
@@ -63,7 +68,7 @@ const AddressSearchField: React.FC<AddressSearchFieldProps> = ({
       clearTimeout(timer);
       setSearching(false);
     };
-  }, [value, near]);
+  }, [value, near, country]);
 
   useEffect(() => {
     const onDocumentClick = (event: MouseEvent) => {
@@ -82,6 +87,8 @@ const AddressSearchField: React.FC<AddressSearchFieldProps> = ({
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
         <Input
           id={id}
+          aria-invalid={Boolean(validationMessage)}
+          aria-describedby={validationMessage ? `${id}-error` : undefined}
           autoComplete="address-line1"
           placeholder={placeholder}
           value={value}
@@ -97,6 +104,7 @@ const AddressSearchField: React.FC<AddressSearchFieldProps> = ({
         )}
       </div>
 
+      <BookingFieldError id={id} message={validationMessage} />
       {showList && (
         <ul className="absolute z-30 mt-1 w-full max-h-64 overflow-auto rounded-md border bg-white dark:bg-gray-800 dark:border-gray-700 shadow-lg">
           {suggestions.map((suggestion, index) => (

@@ -1,3 +1,4 @@
+import { irelandPostcodeCoverage } from '../../../src/utils/postcodeRoute';
 import { useEffect, useState } from 'react';
 import { supabase } from './supabase';
 import type { CatalogueItem } from './catalogue';
@@ -8,7 +9,7 @@ export type PaymentMethod = { id: string; label: string; note?: string; icon?: s
 export type RouteCoverage = { route: string; prefixes: string[]; areas: string[] };
 export type BusinessConfig = {
   catalogue: CatalogueItem[];
-  fees: { doorDeliveryPerAddress: number; doorCollection: number; referralDiscount: number; payOnArrivalPremiumPercent: number; metalDrumPurchase?: number; plasticDrumPurchase?: number };
+  fees: { doorDeliveryPerAddress: number; doorDeliveryIreland?: number; doorCollection: number; referralDiscount: number; payOnArrivalPremiumPercent: number; metalDrumPurchase?: number; plasticDrumPurchase?: number; metalDrumPurchaseIreland?: number; plasticDrumPurchaseIreland?: number };
   payments: { methods: PaymentMethod[]; otherProviders: Array<{ id: string; label: string }>; otherPaymentInstructions?: { sendTo?: string; reference?: string } };
   company: { name?: string; website?: string; supportEmail?: string; ukPhone?: string; irelandPhone?: string; accountsPhone?: string; whatsappPhone?: string; logoUrl?: string; tagline?: string };
   coveredZimbabwePlaces: string[];
@@ -42,7 +43,7 @@ function mapPayload(payload: any): BusinessConfig {
     routeCoverage: { ...EMPTY_BUSINESS_CONFIG.routeCoverage, ...(c.uk_route_coverage || {}) },
     journeyStages: c.shipment_journey?.stages || [],
   };
-  configurePostcodeCoverage(mapped.routeCoverage);
+  configurePostcodeCoverage(mapped.routeCoverage, irelandPostcodeCoverage(c.route_templates));
   configureJourneyStages(mapped.journeyStages);
   return mapped;
 }

@@ -1,3 +1,5 @@
+import MissedCollections from '../runs/MissedCollections';
+import { Button } from '@/components/ui/button';
 import { useCallback, useState } from 'react';
 import DispatchBoard from '../runs/DispatchBoard';
 import RunDetailView from '../runs/RunDetailView';
@@ -15,8 +17,9 @@ import { isoDay } from '@/lib/dispatchCore';
 type View =
   | { kind: 'board' }
   | { kind: 'groups' }
+  | { kind: 'missed' }
   | { kind: 'run'; runId: string }
-  | { kind: 'build'; date: string; runId?: string | null; collectionRunId?: string | null; routeName?: string | null };
+  | { kind: 'build'; date: string; runId?: string | null; collectionRunId?: string | null; routeName?: string | null; runType?: 'pickup' | 'delivery' };
 
 export default function DriverRunsTab() {
   const [date, setDate] = useState(() => isoDay());
@@ -29,6 +32,8 @@ export default function DriverRunsTab() {
   const replace = useCallback((next: View) => { setStack((s) => [...s.slice(0, -1), next]); top(); }, []);
 
   switch (view.kind) {
+    case 'missed':
+      return <div className="space-y-4"><Button variant="outline" onClick={back}>Back to runs</Button><h2 className="text-2xl font-bold">Reschedule collections</h2><p>Choose a new date, then add the customer to a collection run for that date.</p><MissedCollections /></div>;
     case 'run':
       return (
         <RunDetailView
@@ -36,13 +41,14 @@ export default function DriverRunsTab() {
           runId={view.runId}
           onBack={back}
           onOpenRun={(runId) => replace({ kind: 'run', runId })}
-          onEditStops={(run) => open({ kind: 'build', date: run.run_date, runId: run.id, routeName: run.route_name })}
+          onEditStops={(run) => open({ kind: 'build', date: run.run_date, runId: run.id, routeName: run.route_name, runType:run.run_type })}
         />
       );
     case 'build':
       return (
         <RouteBuilder
           key={`${view.runId || 'new'}-${view.collectionRunId || 'all'}`}
+          runType={view.runType || 'pickup'}
           date={view.date}
           runId={view.runId}
           collectionRunId={view.collectionRunId}
@@ -62,13 +68,13 @@ export default function DriverRunsTab() {
       );
     default:
       return (
-        <DispatchBoard
+        <><MissedCollections compact onOpen={() => open({kind:'missed'})} /><DispatchBoard
           date={date}
           onDateChange={setDate}
           onOpenRun={(runId) => open({ kind: 'run', runId })}
-          onBuild={(day) => open({ kind: 'build', date: day })}
+          onBuild={(day, runType) => open({ kind: 'build', date: day, runType })}
           onOpenGroups={() => open({ kind: 'groups' })}
-        />
+        /></>
       );
   }
 }

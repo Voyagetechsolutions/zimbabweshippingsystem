@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { getRouteForPostalCode, getIrelandRouteForCity, restrictedPostalCodes } from '@/utils/postalCodeUtils';
+import { getRouteForPostalCode, restrictedPostalCodes, initializeRouteCache } from '@/utils/postalCodeUtils';
 import { supabase } from '@/integrations/supabase/client';
 import BusinessContactValue from '@/components/BusinessContactValue';
 
@@ -29,6 +29,7 @@ const CollectionInfo: React.FC<CollectionInfoProps> = ({
   useEffect(() => {
     const fetchScheduleData = async () => {
       try {
+        await initializeRouteCache();
         const { data, error } = await supabase
           .from('collection_schedules')
           .select('*');
@@ -81,16 +82,13 @@ const CollectionInfo: React.FC<CollectionInfoProps> = ({
           console.log("Retrieved England route and date:", { newRoute, newCollectionDate });
         }
       }
-    } else if (country === 'Ireland' && city) {
-      const normalizedCity = city.trim().toUpperCase();
-      newRoute = getIrelandRouteForCity(normalizedCity);
-      if (newRoute) {
-        newCollectionDate = getDateByRouteFromData(newRoute);
-        console.log("Retrieved Ireland route and date:", { newRoute, newCollectionDate });
-      }
+    } else if (/ireland/i.test(country) && city) {
+      newRoute = getRouteForPostalCode(postalCode || '', country, city);
+      if (newRoute) newCollectionDate = getDateByRouteFromData(newRoute);
     }
-    
+
     // Never invent a route or date: admin-managed schedule data is authoritative.
+    setIsRestricted(restricted);
     setRoute(newRoute);
     setCollectionDate(newCollectionDate);
     setIsDataReady(true);
@@ -125,7 +123,7 @@ const CollectionInfo: React.FC<CollectionInfoProps> = ({
   }
 
   if (!route || !collectionDate) {
-    return <div className="text-center p-4">No collection date is currently published for this address. Please contact <BusinessContactValue />.</div>;
+    return <div className="text-center p-4">Collection route or date needs confirmation for this postal code. Please contact <BusinessContactValue />.</div>;
   }
 
   return (

@@ -1,3 +1,5 @@
+import {customerScheduleRows,localDay} from '../../../src/utils/customerSchedule';
+import {useBusinessConfig} from '../lib/businessConfig';
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, SectionList, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -40,11 +42,12 @@ export default function ScheduleScreen() {
   const [matchesArea, setMatchesArea] = useState(true);
   const [showAllAreas, setShowAllAreas] = useState(false);
   const { profile } = useAuth();
+  const {config:business}=useBusinessConfig();
   const { palette } = useAppTheme();
   const styles = useThemedStyles(baseStyles);
 
   const load = useCallback(async () => {
-    const { data, error: loadError } = await supabase
+    const { data: scheduleData, error: loadError } = await supabase
       .from('collection_schedules')
       .select('id, route, pickup_date, country, areas')
       .order('route', { ascending: true })
@@ -56,10 +59,12 @@ export default function ScheduleScreen() {
       return;
     }
 
+    const {data:dates,error:dateError}=await supabase.from('route_collection_dates').select('id,schedule_id,pickup_on').eq('published',true).is('deleted_at',null).gte('pickup_on',localDay()).order('pickup_on',{ascending:true}).limit(500);
+    if(dateError){setError('Collection dates could not load. Please try again.');setLoading(false);return;}
+    const data=customerScheduleRows((scheduleData||[]) as ScheduleRecord[],dates||[]);
     setError(null);
     const hasAreaInfo = Boolean(profile?.postal_code || profile?.pickup_city);
     const rows = ((data || []) as ScheduleRecord[])
-      .filter((schedule) => !schedule.route.toUpperCase().includes('SCOTLAND'))
       .map((schedule): Row => ({
         ...schedule,
         parsed: parseCollectionDate(schedule.pickup_date),
@@ -68,6 +73,7 @@ export default function ScheduleScreen() {
           profile?.postal_code,
           profile?.pickup_city,
           profile?.country,
+          schedule.route,
         ),
       }))
       .sort((a, b) => {
@@ -96,7 +102,7 @@ export default function ScheduleScreen() {
       { title: 'Ireland', data: ireland },
     ].filter((section) => section.data.length > 0));
     setLoading(false);
-  }, [profile?.postal_code, profile?.pickup_city, profile?.country, showAllAreas]);
+  }, [profile?.postal_code, profile?.pickup_city, profile?.country, showAllAreas,business.routeCoverage]);
 
   useFocusEffect(useCallback(() => {
     load();
@@ -105,6 +111,7 @@ export default function ScheduleScreen() {
   useEffect(() => {
     const channel = supabase.channel(`customer-schedules-${Date.now()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'collection_schedules' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'route_collection_dates' }, () => load())
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
@@ -144,7 +151,7 @@ export default function ScheduleScreen() {
               <View style={[styles.notice, { backgroundColor: palette.greenSoft }]}>
                 <Ionicons name="information-circle-outline" size={16} color={palette.greenDark} />
                 <Text style={[styles.noticeText, { color: palette.greenDark }]}>
-                  No route matches your saved {String(profile?.country || '').toLowerCase().includes('ireland') ? 'city' : 'postcode'} yet. All published routes are shown instead.
+                  No route matches your saved {profile?.country==='Ireland'?'city or town':'postcode'} yet. All published routes are shown instead.
                 </Text>
               </View>
             )}
@@ -153,7 +160,7 @@ export default function ScheduleScreen() {
               <View style={[styles.notice, { backgroundColor: palette.greenSoft }]}>
                 <Ionicons name="location-outline" size={16} color={palette.greenDark} />
                 <Text style={[styles.noticeText, { color: palette.greenDark }]}>
-                  Add your pickup postcode in your account and we'll show just your own collection date here.
+                  Add your pickup {profile?.country==='Ireland'?'city or town':'postcode'} in your account and we'll show just your own collection date here.
                 </Text>
               </View>
             )}

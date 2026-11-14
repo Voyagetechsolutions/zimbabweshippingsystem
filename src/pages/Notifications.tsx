@@ -38,16 +38,53 @@ const Notifications = () => {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'unread' | 'read'>('all');
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
+  const [promotions, setPromotions] = useState<boolean | null>(null);
+  const [savingPreference, setSavingPreference] = useState(false);
+  const [preferenceError, setPreferenceError] = useState('');
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    void supabase.from('profiles').select('notification_preferences').eq('id', user.id).single().then(({ data, error }) => {
+      if (active && !error) setPromotions((data?.notification_preferences as Record<string, boolean> | null)?.promotion === true);
+    });
+    return () => { active = false; };
+  }, [user?.id]);
+
+  const updatePromotions = async (enabled: boolean) => {
+    if (!user?.id) return;
+    setSavingPreference(true);
+    setPreferenceError('');
+    try {
+      const { data, error } = await supabase.from('profiles').select('notification_preferences').eq('id', user.id).single();
+      if (error) throw error;
+      const previous = data.notification_preferences as Record<string, boolean> | null;
+      const { error: updateError } = await supabase.from('profiles')
+        .update({ notification_preferences: { ...previous, promotion: enabled } }).eq('id', user.id);
+      if (updateError) throw updateError;
+      setPromotions(enabled);
+    } catch {
+      setPreferenceError('Could not save your preference. Please try again.');
+    } finally {
+      setSavingPreference(false);
+    }
+  };
 
   useEffect(() => {
     if (user) {
       fetchNotifications();
+      const channel = supabase.channel(`website-notifications-${user.id}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` }, () => { void fetchNotifications(false); })
+        .subscribe();
+      const refresh = () => { void fetchNotifications(false); };
+      window.addEventListener('focus', refresh);
+      return () => { window.removeEventListener('focus', refresh); void supabase.removeChannel(channel); };
     }
   }, [user, filter, typeFilter]);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (showLoading = true) => {
     try {
-      setLoading(true);
+      if (showLoading) setLoading(true);
       let query = supabase
         .from('notifications')
         .select('*')
@@ -140,11 +177,11 @@ const Notifications = () => {
   };
 
   const handleNavigateToRelated = (type: string, relatedId: string | null) => {
+    if (type === 'schedule') { navigate('/collection-schedule'); return; }
     if (!relatedId) return;
-    
-    if (type === 'shipment_update') {
+    if (['shipment_update', 'shipment', 'schedule_booking'].includes(type)) {
       navigate(`/shipment/${relatedId}`);
-    } else if (type === 'payment') {
+    } else if (['payment', 'finance'].includes(type)) {
       navigate('/account'); // Navigate to payment section in account
     }
   };
@@ -211,6 +248,11 @@ const Notifications = () => {
             </div>
           </CardHeader>
           <CardContent>
+            {promotions !== null && <label className="mb-4 flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={promotions} disabled={savingPreference} onChange={event => void updatePromotions(event.target.checked)} />
+              Receive promotions and offers
+            </label>}
+            {preferenceError && <p role="alert" className="mb-4 text-sm text-muted-foreground">{preferenceError}</p>}
             <div className="mb-4">
               <div className="flex flex-col sm:flex-row gap-4 justify-between">
                 <Tabs defaultValue="all" className="w-full sm:w-auto" onValueChange={(value) => setFilter(value as 'all' | 'unread' | 'read')}>
@@ -268,9 +310,9 @@ const Notifications = () => {
                           {format(new Date(notification.created_at), 'MMM d, h:mmaaa')}
                         </div>
                       </div>
-                      <p className="text-sm text-gray-600 mt-1">{notification.message}</p>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">{notification.message}</p>
                       <div className="flex items-center mt-2 gap-2">
-                        {notification.related_id && (
+                        {['schedule', 'shipment', 'shipment_update', 'schedule_booking', 'finance', 'payment'].includes(notification.type) && (notification.type === 'schedule' || notification.related_id) && (
                           <Button 
                             variant="outline" 
                             size="sm" 

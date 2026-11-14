@@ -45,6 +45,7 @@ export default function HomeScreen() {
         .from('shipments')
         .select('id, tracking_number, customer_reference, status, origin, destination, created_at, metadata')
         .eq('user_id', session.user.id)
+        .is('deleted_at', null)
         .order('created_at', { ascending: false })
         .limit(10);
       const mine = (data as Shipment[]) || [];

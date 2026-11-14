@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, ScrollView, RefreshControl, StyleSheet, ActivityIndicator, TextInput, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
 import { matchesShipmentQuery } from '../lib/shipmentSearch';
+import { customerActivityTypes } from './admin/CustomerActivityScreen';
 import { useAuth } from '../context/AuthContext';
 import { Card, SectionTitle, StatusBadge, CountryChips } from '../components/ui';
 import { colors, radius, spacing, shadow, type as typeScale } from '../theme';
@@ -49,7 +50,9 @@ function todayIso(offsetDays = 0) {
 }
 
 export default function AdminDashboardScreen() {
-  const { profile } = useAuth();
+  const { profile, session } = useAuth();
+  const userId = session?.user.id;
+  const [unreadActivity, setUnreadActivity] = useState<number | null>(null);
   const navigation = useNavigation<any>();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -102,6 +105,22 @@ export default function AdminDashboardScreen() {
 
     return () => { void supabase.removeChannel(channel); };
   }, [load]);
+
+  useFocusEffect(useCallback(() => {
+    if (!userId) return;
+    let active = true;
+    const update = async () => {
+      const { count, error: failure } = await supabase.from('notifications')
+        .select('id', { count: 'exact', head: true }).eq('user_id', userId)
+        .eq('is_read', false).in('type', customerActivityTypes);
+      if (active) setUnreadActivity(failure ? null : count);
+    };
+    void update();
+    const channel = supabase.channel(`staff-activity-count-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, update)
+      .subscribe();
+    return () => { active = false; void supabase.removeChannel(channel); };
+  }, [userId]));
 
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
 
@@ -162,6 +181,19 @@ export default function AdminDashboardScreen() {
             <Ionicons name="person-outline" size={19} color={colors.primaryDark} />
           </Pressable>
         </View>
+
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Menu', { screen: 'CustomerActivity', initial: false })}>
+          <Card>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+              <Ionicons name="notifications-outline" size={20} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontWeight: '800' }}>Customer activity</Text>
+                <Text style={{ color: colors.textMuted }}>Bookings, quote requests and enquiries</Text>
+              </View>
+              {!!unreadActivity && <Text style={{ color: colors.primary, fontWeight: '800' }}>{unreadActivity} unread</Text>}
+            </View>
+          </Card>
+        </Pressable>
 
         <View style={styles.searchBox}>
           <Ionicons name="search" size={17} color={colors.textMuted} />

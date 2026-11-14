@@ -24,8 +24,14 @@ const NotificationsPanel = () => {
   useEffect(() => {
     if (user) {
       fetchNotifications();
+      const channel = supabase.channel(`website-notification-bell-${user.id}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` }, () => { void fetchNotifications(); })
+        .subscribe();
+      return () => { void supabase.removeChannel(channel); };
     }
-  }, [user]);
+    setNotifications([]);
+    setUnreadCount(0);
+  }, [user?.id]);
 
   const fetchNotifications = async () => {
     try {

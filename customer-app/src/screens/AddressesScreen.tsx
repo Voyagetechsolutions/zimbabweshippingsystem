@@ -1,3 +1,4 @@
+import { doorDeliveryFee } from '../../../src/utils/bookingRules';
 import React, { useCallback, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, Alert, ActivityIndicator } from 'react-native';
 import { KeyboardAwareScroll } from '../components/KeyboardAwareScroll';
@@ -129,7 +130,7 @@ export default function AddressesScreen() {
           <Text style={[styles.hint, { color: palette.textMuted }]}>
             {isPickup
               ? 'Save the addresses we collect from, so you never retype them. Collection is free — your postcode is what decides which route covers you.'
-              : `Save the people and places we deliver to in Zimbabwe. Door delivery is £${business.fees.doorDeliveryPerAddress} per address from the UK or €${business.fees.doorDeliveryPerAddress} from Ireland — selected addresses are each added to your booking total.`}
+              : `Save the people and places we deliver to in Zimbabwe. Door delivery is £${business.fees.doorDeliveryPerAddress} per address from the UK or €${doorDeliveryFee('Ireland', business.fees)} from Ireland — selected addresses are each added to your booking total.`}
           </Text>
 
           {loading && <ActivityIndicator color={colors.green} style={{ marginTop: 24 }} />}

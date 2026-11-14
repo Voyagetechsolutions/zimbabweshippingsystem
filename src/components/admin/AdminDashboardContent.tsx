@@ -1,3 +1,8 @@
+import CustomerNoticeComposer from './tabs/CustomerNoticeComposer';
+import CompanyActivity from './CompanyActivity';
+import {useNavigate} from 'react-router-dom';
+import { useSuperAdmin } from '@/hooks/useSuperAdmin';
+import CollectionReconciliation from './CollectionReconciliation';
 import { useState, useEffect, useMemo } from 'react';
 import type { FC } from 'react';
 import { supabase } from '@/integrations/supabase/client';
@@ -135,6 +140,8 @@ const STATUS_VARIANT: Record<string, string> = {
 };
 
 const AdminDashboardInner = () => {
+  const navigate=useNavigate();
+  const { allowed: isSuperAdmin } = useSuperAdmin();
   const { toast } = useToast();
   const isMobile = useIsMobile();
   const { selectedCountry, setSelectedCountry } = useAdminCountry();
@@ -200,6 +207,7 @@ const AdminDashboardInner = () => {
         { value: 'payments', label: 'Payments', icon: CreditCard },
         { value: 'paymentSchedule', label: '30-Day Payments', icon: CalendarDays },
         { value: 'reports', label: 'Reports', icon: BarChart3 },
+        { value: 'collectionReconciliation', label: 'Collection Reconciliation', icon: FileText },
         // Revenue by route and by consignment, and what each customer is worth.
         // Both read one database function, so finance and admin cannot disagree.
         { value: 'operationsReport', label: 'Revenue Reports', icon: BarChart3 },
@@ -210,6 +218,7 @@ const AdminDashboardInner = () => {
       key: 'communications',
       label: 'Communications',
       items: [
+        { value: 'customerNotices', label: 'Customer Notifications', icon: Bell },
         { value: 'staffMessages', label: 'Staff Messages', icon: MessageSquare },
         { value: 'customerRequests', label: 'Customer Requests', icon: MessageSquare, badge: customerRequestUnread || undefined },
         { value: 'feedback', label: 'Feedback', icon: Star },
@@ -227,9 +236,10 @@ const AdminDashboardInner = () => {
       label: 'System',
       items: [
         { value: 'contentManagement', label: 'Content', icon: ImageIcon },
+        ...(isSuperAdmin ? [{ value: 'superDashboard', label: 'Super Admin Dashboard', icon: Users },{ value: 'companyActivity', label: 'Company Activity & Access', icon: Users }] : []),
       ],
     },
-  ], [stats.pendingShipments, stats.pendingQuotes, customerRequestUnread]);
+  ], [stats.pendingShipments, stats.pendingQuotes, customerRequestUnread, isSuperAdmin]);
 
   const filteredNavGroups = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
@@ -325,6 +335,7 @@ const AdminDashboardInner = () => {
       const { data, error } = await supabase
         .from('notifications')
         .select('*')
+        .eq('is_read', false)
         .order('created_at', { ascending: false })
         .limit(5);
       if (error) throw error;
@@ -367,6 +378,7 @@ const AdminDashboardInner = () => {
   }, []);
 
   const handleNavClick = (value: string) => {
+    if(value==='superDashboard'){navigate('/super-admin');return;}
     setActiveTab(value);
     setMobileNavOpen(false);
     setNavQuery('');
@@ -550,6 +562,7 @@ const AdminDashboardInner = () => {
   const renderTabContent = (tabValue: string) => {
     switch (tabValue) {
       case 'overview': return renderOverview();
+      case 'companyActivity': return <CompanyActivity />;
       case 'zimmy': return <ZimmyAdminTab />;
       case 'manualBooking': return <ManualBookingTab />;
       case 'shipments': return <ShipmentManagementTab />;
@@ -562,6 +575,7 @@ const AdminDashboardInner = () => {
       case 'driverPerformance': return <DriverPerformanceTab />;
       case 'payments': return <PaymentsInvoicingTab />;
       case 'paymentSchedule': return <PaymentScheduleManagement />;
+      case 'collectionReconciliation': return <CollectionReconciliation />;
       case 'reports': return <ReportsAnalyticsTab />;
       case 'operationsReport': return <OperationsReport title="Revenue reports" />;
       case 'customerAccounts': return <CustomerAccounts />;
@@ -572,6 +586,7 @@ const AdminDashboardInner = () => {
       case 'deliveryNotes': return <DeliveryNotesTab />;
       case 'invoices': return <InvoicesTab />;
       case 'customerRequests': return <CustomerRequestsTab onUnreadChange={setCustomerRequestUnread} />;
+      case 'customerNotices': return <CustomerNoticeComposer />;
       case 'staffMessages': return <StaffMessagesTab />;
       case 'collectionScanner': return <CollectionScannerTab />;
       case 'staff': return <StaffManagementTab />;

@@ -22,6 +22,7 @@ export type CollectionSlot = {
   dispatch_end: string | null;
   dispatch_set_at: string | null;
   change_reason: string | null;
+  customer_accepted_at?: string | null;
   customer_informed_at: string | null;
   reminder_sent_at: string | null;
 };
@@ -64,53 +65,42 @@ export type SlotState =
  * on Tuesday does not cover a move made on Wednesday.
  */
 export function slotState(slot?: CollectionSlot | null): SlotState {
-  if (!slot?.requested_at) return 'awaiting_customer';
-  if (!slot.dispatch_set_at) return 'customer_confirmed';
-  if (new Date(slot.requested_at) > new Date(slot.dispatch_set_at)) return 'customer_moved';
-
-  const moved = !slot.requested_flexible
-    && (hhmm(slot.dispatch_start) !== hhmm(slot.requested_start)
-      || hhmm(slot.dispatch_end) !== hhmm(slot.requested_end));
-  if (!moved) return 'scheduled';
-
-  const told = slot.customer_informed_at
-    && new Date(slot.customer_informed_at) >= new Date(slot.dispatch_set_at);
-  return told ? 'dispatch_moved_told' : 'dispatch_moved_untold';
+  return slot?.dispatch_start && slot?.dispatch_end ? 'scheduled' : 'customer_confirmed';
 }
 
 /** The window that actually applies right now — dispatch's if it has set one. */
 export function effectiveWindow(slot?: CollectionSlot | null): string {
-  if (!slot) return '';
-  if (slot.dispatch_start && slot.dispatch_end) return windowLabel(slot.dispatch_start, slot.dispatch_end);
-  if (slot.requested_flexible) return 'Any time';
-  return windowLabel(slot.requested_start, slot.requested_end);
+  return slot?.dispatch_start && slot.dispatch_end ? windowLabel(slot.dispatch_start,slot.dispatch_end) : '';
 }
 
 /** One line describing where the slot stands, for a card or a list row. */
 export function slotSummary(slot?: CollectionSlot | null): string {
-  switch (slotState(slot)) {
-    case 'awaiting_customer': return 'Add a preferred collection time (optional)';
-    case 'customer_confirmed': return `You asked for ${effectiveWindow(slot)} — we will confirm it`;
-    case 'customer_moved': return `You changed to ${slot!.requested_flexible ? 'any time' : windowLabel(slot!.requested_start, slot!.requested_end)} — we are re-checking`;
-    case 'scheduled': return `Time slot: ${effectiveWindow(slot)} confirmed`;
-    default: return `Time slot changed to ${effectiveWindow(slot)}`;
-  }
+  const window=effectiveWindow(slot);
+  return window ? `Planned collection window: ${window}` : 'The team will share your collection window after planning the route.';
 }
 
 export async function loadSlot(shipmentId: string): Promise<CollectionSlot | null> {
   const { data } = await supabase
     .from('collection_slots')
-    .select('shipment_id,collection_date,route,requested_start,requested_end,requested_flexible,requested_at,dispatch_start,dispatch_end,dispatch_set_at,change_reason,customer_informed_at,reminder_sent_at')
+    .select('shipment_id,collection_date,route,requested_start,requested_end,requested_flexible,requested_at,dispatch_start,dispatch_end,dispatch_set_at,change_reason,customer_accepted_at,customer_informed_at,reminder_sent_at')
     .eq('shipment_id', shipmentId)
     .maybeSingle();
   return (data as CollectionSlot) ?? null;
+}
+
+export async function acceptWindow(slot: CollectionSlot): Promise<CollectionSlot> {
+  const { data, error } = await supabase.rpc('accept_collection_window', {
+    p_shipment_id: slot.shipment_id, p_dispatch_set_at: slot.dispatch_set_at,
+  });
+  if (error) throw error;
+  return data as CollectionSlot;
 }
 
 /** Every slot the signed-in customer has, newest collection first. */
 export async function loadMySlots(): Promise<CollectionSlot[]> {
   const { data } = await supabase
     .from('collection_slots')
-    .select('shipment_id,collection_date,route,requested_start,requested_end,requested_flexible,requested_at,dispatch_start,dispatch_end,dispatch_set_at,change_reason,customer_informed_at,reminder_sent_at')
+    .select('shipment_id,collection_date,route,requested_start,requested_end,requested_flexible,requested_at,dispatch_start,dispatch_end,dispatch_set_at,change_reason,customer_accepted_at,customer_informed_at,reminder_sent_at')
     .order('collection_date', { ascending: true })
     .limit(50);
   return (data as CollectionSlot[]) || [];

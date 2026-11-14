@@ -60,6 +60,7 @@ export function Field({
       <Text style={[styles.label,{color:palette.textMuted}]}>{label}</Text>
       <View>
         <TextInput
+          accessibilityLabel={label}
           style={[styles.input,{backgroundColor:palette.surface,borderColor:palette.border,color:palette.text}, isPassword && styles.passwordInput, multiline && { minHeight: 72, textAlignVertical: 'top' }]}
           value={value}
           onChangeText={onChangeText}

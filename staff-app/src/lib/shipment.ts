@@ -1,5 +1,8 @@
+import { shipmentChargeText } from '../../../src/utils/shipmentCharge';
 // Ported 1:1 from the website's ShipmentManagementTab so the mobile app behaves
 // identically: same statuses, same customer-ref scheme, same metadata fallbacks.
+
+
 
 export interface Shipment {
   id: string;
@@ -207,11 +210,7 @@ export function collectionInfo(s: Shipment) {
 }
 
 export function paymentAmount(s: Shipment): string {
-  const m = s?.metadata || {};
-  const amount = m.payment?.amount || m.paymentAmount || m.amount || m.totalAmount || m.total ||
-    m.pricing?.total || m.pricing?.finalAmount || m.cost || m.price || m.quotedAmount;
-  const symbol = m.pricing?.currency === 'EUR' ? '€' : '£';
-  return amount ? `${symbol}${amount}` : 'Amount to be confirmed';
+  return shipmentChargeText(s?.metadata);
 }
 
 export function shipmentType(s: Shipment): string {

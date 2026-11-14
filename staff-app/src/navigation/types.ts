@@ -27,6 +27,8 @@ export type DriverStopParam = {
 
 export type DriverStackParams = {
   TodayRun: undefined;
+  CompletedCollections: undefined;
+  PendingCollections: undefined;
   StopDetails: { stop: DriverStopParam };
   ReportIssue: { stop: DriverStopParam };
   StopWorkflow: { stop: DriverStopParam };
@@ -47,6 +49,8 @@ export type DeliveryStackParams = {
 
 export type DriverRunStackParams = {
   MyRun: undefined;
+  CompletedCollections: undefined;
+  PendingCollections: undefined;
   // The forward view that replaced the dispatch board: what is booked onto
   // each published date, so a driver can plan their own route.
   CollectionsAhead: undefined;
@@ -77,16 +81,20 @@ export type DriverMoreStackParams = {
 // Admin Runs tab: dispatch board + run details.
 export type RunsStackParams = {
   DriverRuns: undefined;
+  MissedCollections: undefined;
   RunDetail: { runId: string };
   CollectionGroups: undefined;
   // `runId` narrows the builder to one collection group; without it every open
   // collection is offered, which is how dispatch works an unassigned booking.
-  BuildRoute: { date: string; runId?: string; runRoute?: string };
+  BuildRoute: { date: string; runType?: 'pickup' | 'delivery'; runId?: string; runRoute?: string; driverRunId?: string; driverId?: string; routeName?: string };
 };
 
 // Sections menu — mirrors the website admin sidebar.
 export type MenuStackParams = {
+  CustomerActivity: undefined;
+  CollectionReconciliation: undefined;
   MenuHome: undefined;
+  CompanyActivity: undefined;
   // Optionally opened for a customer already on file, with their
   // details, addresses and last consignment carried over.
   ManualBooking: { prefill?: Record<string, unknown> } | undefined;
@@ -103,7 +111,7 @@ export type MenuStackParams = {
   PeriodPayments: { periodId: string; name?: string };
   PeriodDeliveryNotes: { periodId: string; name?: string };
   ShipmentDetail: { shipment: any };
-  CustomQuotes: undefined;
+  CustomQuotes: { quoteId?: string } | undefined;
   Delivery: undefined;
   DeliveryNotes: undefined;
   DeliveryNoteDetail: { noteId: string };

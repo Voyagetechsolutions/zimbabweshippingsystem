@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { draftRequiresReview,draftFinancialPayload,collectionDraftPayment } from '../lib/collectionDraft';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
 // fewer, but visible on web and scrollable when Android would drop the rest.
 import { Alert } from '../lib/alerts';
@@ -7,12 +8,14 @@ import * as ImagePicker from 'expo-image-picker';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { readCollectionJSON, writeCollectionJSON, removeCollectionRecord } from '../lib/collectionStorage';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { colors, radius, spacing } from '../theme';
 import type { DriverStackParams } from '../navigation/types';
 import SignaturePad from '../components/SignaturePad';
+import CollectionPaymentFields, { type PaymentFieldsRef } from '../components/CollectionPaymentFields';
+import { latestProof } from '../../../src/utils/runPlanning';
 import { getDriverLocation } from '../lib/driverLocation';
 import { getStaffBusinessConfig } from '../lib/businessConfig';
 import { calculateTotals, invoiceSymbol } from '../lib/invoice';
@@ -21,7 +24,9 @@ import {
   senderName, senderPhone, shippedItems, type Shipment,
 } from '../lib/shipment';
 import { enqueue, isMissingBackend, isNetworkError } from '../lib/offlineQueue';
+import { submitCollection, pendingCollection, requestId, pauseCollectionRetry } from '../lib/collectionSubmission';
 import { flushPhotoQueue, queuePhoto } from '../lib/photoQueue';
+import { loadDriverProofs } from '../lib/driverProofs';
 
 // React Native bundles local images as numeric module references.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -31,7 +36,7 @@ type Props = NativeStackScreenProps<DriverStackParams, 'StopWorkflow'>;
 type ProofType = 'pickup_departure' | 'depot_arrival' | 'depot_departure' | 'delivery_arrival' | 'seal';
 
 interface Proof { id: string; proof_type: ProofType; storage_path: string; signedUrl?: string; }
-interface LineItem { description: string; quantity: string; unitPrice: string; }
+interface LineItem { itemId?: string; description: string; quantity: string; unitPrice: string; }
 function qrToken(value:string){const text=value.trim();try{const url=new URL(text);return url.searchParams.get('token')||url.searchParams.get('qr')||url.pathname.split('/').filter(Boolean).pop()||text}catch{return text}}
 
 function base64Bytes(value: string) {
@@ -64,14 +69,31 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
   const [shipmentRow, setShipmentRow] = useState<Shipment | null>(null);
   const [openCode, setOpenCode] = useState('');
   const [detailsConfirmed, setDetailsConfirmed] = useState(false);
+  const [financialConfirmed,setFinancialConfirmed] = useState(false);
   const [showVerification, setShowVerification] = useState(false);
   const [showExtras, setShowExtras] = useState(false);
   const [completionError, setCompletionError] = useState<string | null>(null);
   const unlocked = pickup || qrVerified || codeVerified;
   // Once the driver confirms, the invoice is theirs no longer.
   const [invoiceLocked, setInvoiceLocked] = useState(false);
-  const [amountPaid, setAmountPaid] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('Cash on collection');
+  const invoiceLockedRef = useRef(false);
+  const paymentFields = useRef<PaymentFieldsRef>(null);
+  const restoredPayment = useRef<{amount:string;method:string}|null>(null);
+  useEffect(()=>{setFinancialConfirmed(false);},[items,discount,taxRate,currency]);
+  const expectedInvoice = useRef<any>(null);
+  const completing = useRef(false);
+  const refreshProofs = useCallback(async () => {
+    try { setProofs(await loadDriverProofs(stop.id)); }
+    catch (error: any) { Alert.alert('Photo preview unavailable', 'The uploaded photos are saved. Reopen the collection to refresh their previews. ' + (error.message || '')); }
+  }, [stop.id]);
+  const qrBusy = useRef(false);
+  const photoBusy = useRef(false);
+  const [scanning, setScanning] = useState(false);
+  const [pendingSave, setPendingSave] = useState(false);
+  const [pendingState,setPendingState]=useState<'pending'|'failed'|null>(null);
+  useEffect(()=>session?.user.id?pauseCollectionRetry(session.user.id,stop.id):undefined,[session?.user.id,stop.id]);
+  const [draftConflict,setDraftConflict]=useState<any>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   // Booked shipments carry a server-priced invoice — the driver can correct
   // wording only; quantities, prices, tax and totals are locked.
   const [serverPriced, setServerPriced] = useState(false);
@@ -86,11 +108,12 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
   const [sealNotes, setSealNotes] = useState('');
   const [sealsSaved, setSealsSaved] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
+  useEffect(()=>{if(draftReady && restoredPayment.current && paymentFields.current){paymentFields.current.restore(restoredPayment.current);}},[draftReady,shipmentRow,invoiceLocked,showExtras]);
   const [recipientName, setRecipientName] = useState(stop.customerName || '');
   const [signatureSvg, setSignatureSvg] = useState<string | null>(null);
   const [signatureAccepted, setSignatureAccepted] = useState(false);
   const [signatureSaved, setSignatureSaved] = useState(false);
-  const draftKey = `driver_handover_draft:${stop.id}`;
+  const draftKey = `driver_handover_draft:${session?.user.id || 'signed-out'}:${stop.id}`;
 
   useEffect(() => { navigation.setOptions({ title: pickup ? 'Proof of Collection' : 'Proof of Delivery' }); }, [navigation, pickup]);
 
@@ -100,7 +123,7 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
   useEffect(() => {
     let cancelled = false;
     flushPhotoQueue()
-      .then((result) => { if (!cancelled && result.uploaded > 0) void load(); })
+      .then((result) => { if (!cancelled && result.uploaded > 0) void refreshProofs(); })
       .catch(() => undefined);
     return () => { cancelled = true; };
     // load is stable enough here; re-running on every load identity change
@@ -111,16 +134,21 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
   const load = useCallback(async () => {
     const [invoiceResult, proofResult, stopResult, shipmentResult, sealResult, signatureResult] = await Promise.all([
       supabase.from('driver_invoices').select('id,currency,line_items,discount,tax,notes').eq('stop_id', stop.id).maybeSingle(),
-      supabase.from('driver_proofs').select('id,proof_type,storage_path').eq('stop_id', stop.id).is('deleted_at', null).order('captured_at'),
+      supabase.from('driver_proofs').select('id,proof_type,storage_path').eq('stop_id', stop.id).is('deleted_at', null).order('captured_at', { ascending: false }),
       supabase.from('driver_run_stops').select('qr_verified_at,code_verified_at').eq('id',stop.id).maybeSingle(),
       supabase.from('shipments').select('id,tracking_number,customer_reference,origin,destination,status,created_at,goods_description,driver_description_correction,seals_requested,metadata').eq('id', stop.shipmentId).maybeSingle(),
       supabase.from('shipment_seals').select('*').eq('shipment_id', stop.shipmentId).maybeSingle(),
       supabase.from('driver_signatures').select('recipient_name').eq('stop_id', stop.id).maybeSingle(),
     ]);
 
+    const failure = [invoiceResult, proofResult, stopResult, shipmentResult, sealResult, signatureResult].find(r => r.error)?.error;
+    if (failure) { setLoadError(failure.message); return; }
+    setLoadError(null);
+    if (session?.user.id) { const pending=await pendingCollection(session.user.id, stop.id);setPendingSave(Boolean(pending));setPendingState(pending?(pending.state||'pending'):null); }
     const shipment: any = shipmentResult.data || {};
     setShipmentRow(shipmentResult.data ? (shipmentResult.data as Shipment) : null);
     const metaInvoice = shipment.metadata?.invoice;
+    expectedInvoice.current = metaInvoice || null;
     const metaItems = Array.isArray(metaInvoice?.items) ? metaInvoice.items : [];
     setGoodsDescription(shipment.goods_description || shipment.metadata?.shipment?.description || '');
     setSavedCorrection(shipment.driver_description_correction || '');
@@ -129,12 +157,12 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
     if (invoiceResult.data) {
       const inv: any = invoiceResult.data;
       const savedItems = Array.isArray(inv.line_items) ? inv.line_items : [];
-      setInvoiceId(inv.id); if (savedItems.length) setItems(savedItems.map((item:any) => ({ description:item.description || '', quantity:String(item.quantity || 1), unitPrice:String(item.unitPrice ?? '') })));
-      setDiscount(String(inv.discount || 0)); setCurrency(inv.currency || 'GBP'); setNotes(inv.notes || '');
+      setInvoiceId(inv.id); if (savedItems.length) setItems(savedItems.map((item:any,index:number) => ({ itemId:item.itemId || `booking-line-${index}`, description:item.description || '', quantity:String(item.quantity || 1), unitPrice:String(item.unitPrice ?? '') })));
+      setTaxRate(String(metaInvoice?.taxRate || 0)); setDiscount(String(inv.discount || 0)); setCurrency(inv.currency || 'GBP'); setNotes(inv.notes || '');
       setServerPriced(metaItems.length > 0);
     } else if (metaItems.length > 0) {
       setServerPriced(true);
-      setItems(metaItems.map((item: any) => ({ description: item.description || '', quantity: String(item.quantity || 1), unitPrice: String(item.unitPrice ?? 0) })));
+      setItems(metaItems.map((item: any,index:number) => ({ itemId:item.itemId || `booking-line-${index}`, description: item.description || '', quantity: String(item.quantity || 1), unitPrice: String(item.unitPrice ?? 0) })));
       setDiscount(String(metaInvoice.discount || 0));
       setTaxRate(String(metaInvoice.taxRate || 0));
       setCurrency(metaInvoice.currency || 'GBP');
@@ -154,13 +182,15 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
 
     const rows = (proofResult.data || []) as Proof[];
     const withUrls = await Promise.all(rows.map(async (proof) => {
-      const { data } = await supabase.storage.from('driver-proofs').createSignedUrl(proof.storage_path, 3600);
+      const { data, error } = await supabase.storage.from('driver-proofs').createSignedUrl(proof.storage_path, 3600);
+      if (error) setLoadError(`Photograph could not be loaded: ${error.message}`);
       return { ...proof, signedUrl: data?.signedUrl };
     }));
     setProofs(withUrls);
     setQrVerified(Boolean((stopResult.data as any)?.qr_verified_at));
     setCodeVerified(Boolean((stopResult.data as any)?.code_verified_at));
-    setInvoiceLocked(Boolean(metaInvoice?.driverConfirmedAt));
+    invoiceLockedRef.current = Boolean(metaInvoice?.driverConfirmedAt);
+    setInvoiceLocked(invoiceLockedRef.current);
     if (signatureResult.data) { setRecipientName((signatureResult.data as any).recipient_name || stop.customerName); setSignatureSaved(true); setSignatureAccepted(true); }
   }, [stop.id, stop.shipmentId]);
 
@@ -183,34 +213,53 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
     } finally { setBusy(null); }
   };
 
-  const verifyQr=async(value:string)=>{if(!value.trim())return;setBusy('qr');try{const{error}=await supabase.rpc('verify_driver_stop_qr',{p_stop_id:stop.id,p_qr_token:qrToken(value)});if(error)throw error;setQrVerified(true);Alert.alert('Customer signature verified','The shipment QR matches this assigned stop.');}catch(e:any){Alert.alert('QR verification failed',e?.message||'Scan the customer shipment QR code again.');}finally{setBusy(null);}};
+  const verifyQr=async(value:string)=>{if(!value.trim() || qrBusy.current)return;qrBusy.current=true;setScanning(false);setBusy('qr');try{const{error}=await supabase.rpc('verify_driver_stop_qr',{p_stop_id:stop.id,p_qr_token:qrToken(value)});if(error)throw error;setQrVerified(true);Alert.alert('Customer signature verified','The shipment QR matches this assigned stop.');}catch(e:any){Alert.alert('QR verification failed',e?.message||'Scan the customer shipment QR code again.');}finally{qrBusy.current=false;setBusy(null);}};
 
   useEffect(() => { (async () => {
     await load();
-    const saved = await AsyncStorage.getItem(draftKey);
+    const saved = await readCollectionJSON(session!.user.id,draftKey);
     if (saved) {
       try {
-        const draft = JSON.parse(saved);
-        if (Array.isArray(draft.items) && draft.items.length) setItems(draft.items);
-        if (typeof draft.discount === 'string') setDiscount(draft.discount);
-        if (typeof draft.taxRate === 'string') setTaxRate(draft.taxRate);
-        if (typeof draft.currency === 'string') setCurrency(draft.currency);
-        if (typeof draft.notes === 'string') setNotes(draft.notes);
+        const draft = saved;
+        const needsReview=draftRequiresReview(draft,expectedInvoice.current);
+        // Office corrections to a confirmed invoice always take precedence.
+        if (!invoiceLockedRef.current && !needsReview) {
+          if (Array.isArray(draft.items) && draft.items.length) setItems(draft.items);
+          if (typeof draft.discount === 'string') setDiscount(draft.discount);
+          if (typeof draft.taxRate === 'string') setTaxRate(draft.taxRate);
+          if (typeof draft.currency === 'string') setCurrency(draft.currency);
+          if (typeof draft.notes === 'string') setNotes(draft.notes);
+        }
+        if (draft.payment && !needsReview) restoredPayment.current=draft.payment;
         if (typeof draft.correction === 'string') setCorrection(draft.correction);
         if (typeof draft.sealsUsed === 'boolean') setSealsUsed(draft.sealsUsed);
         if (Array.isArray(draft.sealCodes)) setSealCodes(draft.sealCodes);
         if (sealConditions.includes(draft.sealCondition)) setSealCondition(draft.sealCondition);
         if (typeof draft.sealNotes === 'string') setSealNotes(draft.sealNotes);
-      } catch { await AsyncStorage.removeItem(draftKey); }
+        if(needsReview){setDraftConflict(draft);setLoadError('A saved device draft needs review against the current office invoice. It has been kept intact.');return;}
+      } catch {
+        setLoadError('The saved draft could not be read. Keep this app installed and ask the office for help.');
+        // Do not enable the writer below: it would overwrite the damaged original.
+        return;
+      }
     }
     setDraftReady(true);
-  })(); }, [draftKey, load]);
+  })().catch(()=>setLoadError('Encrypted collection data could not be read. Keep this app and its data intact and contact the office.')); }, [draftKey, load]);
 
   useEffect(() => {
-    if (!draftReady) return;
-    const timer = setTimeout(() => { AsyncStorage.setItem(draftKey, JSON.stringify({ items, discount, taxRate, currency, notes, correction, sealsUsed, sealCodes, sealCondition, sealNotes })); }, 350);
+    if (!draftReady || completing.current || pendingState==='pending') return;
+    const timer = setTimeout(() => { if (completing.current) return; void writeCollectionJSON(session!.user.id,draftKey, { items, discount, taxRate, currency, notes, correction, sealsUsed, sealCodes, sealCondition, sealNotes, payment:collectionDraftPayment(paymentFields.current?.read(),restoredPayment.current), expectedInvoice:expectedInvoice.current }).catch(()=>setLoadError('The phone could not save the encrypted draft. Keep this screen open and retry.')); }, 350);
     return () => clearTimeout(timer);
-  }, [correction, currency, discount, draftKey, draftReady, items, notes, sealCodes, sealCondition, sealNotes, sealsUsed, taxRate]);
+  }, [correction, currency, discount, draftKey, draftReady, pendingState, items, notes, sealCodes, sealCondition, sealNotes, sealsUsed, taxRate]);
+
+  const resolveDraft = async (sendToOffice:boolean) => {
+    if(!session?.user.id||!draftConflict||busy!==null)return;setBusy('draft-review');
+    try {
+      const payload=draftFinancialPayload(draftConflict);
+      if(sendToOffice){const {error}=await supabase.rpc('report_collection_sync',{p_stop_id:stop.id,p_submission_id:'draft-review-'+requestId(),p_state:'failed',p_error_code:'DRAFT_CONFLICT',p_error_message:'Device draft differs from the current office invoice or has an unknown legacy version.',p_request:payload});if(error)throw error;Alert.alert('Office review requested','The device values were sent as unconfirmed evidence. No invoice amount was changed.');}
+      else {await writeCollectionJSON(session.user.id,`driver-collection-archive:${session.user.id}:${stop.id}:draft-${requestId()}`,{invoice:payload,originalDraft:draftConflict,lastError:'Preserved while using the latest office invoice'});await removeCollectionRecord(draftKey);paymentFields.current?.clear(); restoredPayment.current=null;restoredPayment.current=null;setDraftConflict(null);setLoadError(null);setDraftReady(true);setFinancialConfirmed(false);}
+    }catch(error:any){Alert.alert('Draft remains on this device',error.message);}finally{setBusy(null);}
+  };
 
   const saveCorrection = async () => {
     if (!correction.trim()) { Alert.alert('Nothing to save', 'Type the correction or collection note first.'); return; }
@@ -237,7 +286,7 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
         p_seal_codes: codes,
         p_condition: sealCondition,
         p_notes: sealNotes.trim() || null,
-        p_photo_path: proofs.find((p) => p.proof_type === 'seal')?.storage_path || null,
+        p_photo_path: latestProof(proofs, 'seal')?.storage_path || null,
       });
       if (error) throw error;
       setSealsSaved(true);
@@ -250,7 +299,7 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
           args: {
             p_stop_id: stop.id, p_seals_used: sealsUsed, p_seal_count: codes.length,
             p_seal_codes: codes, p_condition: sealCondition, p_notes: sealNotes.trim() || null,
-            p_photo_path: proofs.find((p) => p.proof_type === 'seal')?.storage_path || null,
+            p_photo_path: latestProof(proofs, 'seal')?.storage_path || null,
           },
         });
         // Treated as saved: the codes are on the drums either way, and blocking
@@ -265,10 +314,17 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
   };
 
   const saveInvoice = async (confirm = false) => {
-    const lineItems = items.map((item) => ({ description:item.description.trim(), quantity:Number(item.quantity), unitPrice:Number(item.unitPrice) }));
-    if (lineItems.some((item) => !item.description)) { Alert.alert('Invoice details required', 'Every line needs a description.'); return; }
+    if(!draftReady || loadError){Alert.alert('Review saved collection details','Resolve the saved device draft or refresh the current invoice before saving prices or payments.');return;}
+    if (confirm && !financialConfirmed) { Alert.alert('Confirm the total','Check quantities, prices and the final total, then tick the financial confirmation.'); return; }
+    if (busy !== null || completing.current || pendingState==='pending') return;
+    const lineItems = items.map((item,index) => ({ itemId:item.itemId || `booking-line-${index}`, description:item.description.trim(), quantity:Number(item.quantity), unitPrice:Number(item.unitPrice) }));
+    if (items.some(item => !item.unitPrice.trim()) || lineItems.some((item) => !item.description)) { Alert.alert('Invoice details required', 'Every line needs a description and a price. Enter 0 only for an agreed free item.'); return; }
     if (lineItems.some((item) => !Number.isFinite(item.quantity) || item.quantity <= 0 || !Number.isFinite(item.unitPrice) || item.unitPrice < 0)) { Alert.alert('Invoice details required', 'Every line needs a description, quantity and valid unit price.'); return; }
 
+    Keyboard.dismiss();
+    setScanning(false);
+    const { amount: amountPaid, method: paymentMethod } = collectionDraftPayment(paymentFields.current?.read(),restoredPayment.current);
+    const paymentOnly = invoiceLocked && confirm;
     const paid = Number(amountPaid || 0);
     if (amountPaid.trim() && (!Number.isFinite(paid) || paid < 0)) {
       Alert.alert('Check the amount paid', 'Enter what the customer handed over, or leave it blank if they paid nothing.');
@@ -276,34 +332,32 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
     }
 
     const send = async () => {
-      setBusy('invoice');
+      setBusy('invoice'); setPendingState('pending');
       try {
-        const { data, error } = await supabase.rpc('create_driver_invoice', {
-          p_stop_id: stop.id,
-          p_line_items: lineItems,
-          p_discount: Number(discount || 0), p_tax_rate: Number(taxRate || 0),
-          p_currency: currency, p_notes: notes.trim() || null,
-          p_amount_paid: paid > 0 ? paid : null,
-          p_payment_method: paid > 0 ? paymentMethod.trim() || null : null,
-          p_confirm: confirm,
+        if (!session?.user.id) throw new Error('Sign in before saving.');
+        const data = await submitCollection(session.user.id, stop.id, {
+          items: lineItems, discount: Number(discount || 0), taxRate: Number(taxRate || 0),
+          currency, notes: notes.trim() || null, amountPaid: paid, paymentMethod: paymentMethod.trim(), confirm,
+          validationVersion:2, quantitiesConfirmed:financialConfirmed,totalConfirmed:financialConfirmed,confirmedTotal:total.toFixed(2),expectedInvoice:expectedInvoice.current,
         });
-        if (error) throw error;
+        setPendingSave(false); setPendingState(null);
+        expectedInvoice.current = (data as any)?.invoice || expectedInvoice.current;
         setInvoiceId((data as any)?.id || 'saved');
         if (confirm) setInvoiceLocked(true);
         // Payment is on the invoice now; clearing the box stops a second tap
         // recording the same money twice.
-        setAmountPaid('');
+        paymentFields.current?.clear(); restoredPayment.current=null;
         Alert.alert(
-          confirm ? 'Invoice confirmed' : 'Invoice saved',
-          confirm
+          paymentOnly ? 'Payment recorded' : confirm ? 'Invoice confirmed' : 'Invoice saved',
+          paymentOnly ? 'The payment has been synchronized with the office and the customer.' : confirm
             ? 'It has gone to the office and the customer. You can no longer change it here.'
             : 'Saved as a draft. Confirm it when you and the customer agree.',
         );
-      } catch (e: any) { Alert.alert('Invoice failed', e?.message || 'Please try again.'); }
+      } catch (e: any) { const pending=session?.user.id ? await pendingCollection(session.user.id,stop.id).catch(()=>null) : null;setPendingSave(Boolean(pending));setPendingState(pending?(pending.state||'pending'):null); Alert.alert('Invoice not synchronized', e?.message || 'Please try again.'); }
       finally { setBusy(null); }
     };
 
-    if (!confirm) { await send(); return; }
+    if (!confirm || paymentOnly) { await send(); return; }
 
     // Confirming is one-way for the driver, so it gets a deliberate second tap.
     Alert.alert(
@@ -314,40 +368,50 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
   };
 
   const takePhoto = async (proofType: ProofType) => {
+    if (photoBusy.current || busy !== null || !session?.user.id) return;
+    photoBusy.current = true;
+    setScanning(false);
+    Keyboard.dismiss();
+    setBusy(proofType);
+    let lastUri: string | null = null;
+    const proofId = requestId();
+    const path = `${session.user.id}/${stop.shipmentId}/${stop.id}-${proofType}-${proofId}.jpg`;
+    try {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) { Alert.alert('Camera permission required', 'Allow camera access to record proof of the goods.'); return; }
     const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.65, base64: true, exif: false });
     if (result.canceled || !result.assets[0]?.base64 || !session?.user.id) return;
     setBusy(proofType);
     // Held outside the try so the offline path can still queue the file.
-    const lastUri = result.assets[0]?.uri || null;
-    try {
+    lastUri = result.assets[0]?.uri || null;
       const asset = result.assets[0];
       const encoded = asset.base64;
       if (!encoded) return;
-      const path = `${session.user.id}/${stop.shipmentId}/${stop.id}-${proofType}-${Date.now()}.jpg`;
       const { error: uploadError } = await supabase.storage.from('driver-proofs').upload(path, base64Bytes(encoded), { contentType: 'image/jpeg', upsert: false });
       if (uploadError) throw uploadError;
-      const { error: rowError } = await supabase.from('driver_proofs').insert({ shipment_id: stop.shipmentId, stop_id: stop.id, driver_id: session.user.id, proof_type: proofType, storage_path: path });
+      const { error: rowError } = await supabase.rpc('register_driver_proof', { p_id:proofId, p_shipment_id:stop.shipmentId, p_stop_id:stop.id, p_proof_type:proofType, p_storage_path:path });
       if (rowError) throw rowError;
-      await load();
+      await refreshProofs();
     } catch (e: any) {
       // A dead zone is the normal case here, not a failure worth losing the
       // photo over: keep the file and upload it when there is signal.
       if ((isNetworkError(e) || isMissingBackend(e)) && lastUri && session?.user.id) {
-        await queuePhoto({
-          uri: lastUri, proofType, stopId: stop.id,
+        try { await queuePhoto({
+          uri: lastUri, proofType, stopId: stop.id, proofId, storagePath:path,
           shipmentId: stop.shipmentId, driverId: session.user.id,
         });
-        Alert.alert('Photo saved on this phone', 'No signal — it will upload by itself once you are back in coverage.');
+        Alert.alert('Photo pending synchronization', 'Saved on this phone only. It will upload when you reopen or refresh the collection with signal.');
+        } catch { Alert.alert('Photo not saved', 'The phone could not save the pending photograph. Keep the photo and retry when connected.'); }
       } else {
         Alert.alert('Photo upload failed', e?.message || 'Keep the app open and try again.');
       }
     }
-    finally { setBusy(null); }
+    finally { photoBusy.current = false; setBusy(null); }
   };
 
   const complete = async () => {
+    if (busy !== null || completing.current || pendingState==='pending') return;
     // Scanning the QR already proved which shipment this is, so the six digits
     // are only asked for when nothing was scanned and no code was checked when
     // the shipment was opened.
@@ -357,16 +421,42 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
     }
     if (pickup && (!shipmentRow || !detailsConfirmed)) { setCompletionError('Check the customer, pickup address and goods, then tick the confirmation below.'); return; }
     if (!pickup && !signatureSaved) { Alert.alert('Recipient signature required', 'Ask the recipient to sign and save the signature before completing this delivery.'); return; }
+    if (pickup && !financialConfirmed) { setCompletionError('Confirm the quantities and final invoice total before collecting.'); return; }
+    if (pickup && loadError) { setCompletionError('Refresh the collection to load its current prices before completing.'); return; }
+    const lineItems = items.map((item,index) => ({ itemId:item.itemId || `booking-line-${index}`, description:item.description.trim(), quantity:Number(item.quantity), unitPrice:Number(item.unitPrice) }));
+    const payment = collectionDraftPayment(paymentFields.current?.read(),restoredPayment.current);
+    if (pickup && (!lineItems.length || items.some(item => !item.unitPrice.trim()) || lineItems.some(item => !item.description || !Number.isFinite(item.quantity) || item.quantity <= 0 || !Number.isFinite(item.unitPrice) || item.unitPrice < 0)
+      || !Number.isFinite(Number(payment.amount || 0)) || Number(payment.amount || 0) < 0)) {
+      setCompletionError('Check each item description, quantity and price, and enter a valid amount paid before collecting.'); return;
+    }
+    Keyboard.dismiss();
+    setScanning(false);
+    completing.current = true;
     setBusy('complete');
     try {
       setCompletionError(null);
-      const { error } = pickup
-        ? await supabase.rpc('complete_driver_pickup', { p_stop_id: stop.id, p_details_confirmed: detailsConfirmed, p_notes: notes.trim() || null })
-        : await supabase.rpc('complete_driver_handover', { p_stop_id: stop.id, p_customer_code: code.trim(), p_notes: notes.trim() || null });
-      if (error) throw error;
-      await AsyncStorage.removeItem(draftKey);
+      if (pickup) {
+        if (!session?.user.id) throw new Error('Sign in before completing.');
+        const confirmed = await submitCollection(session.user.id, stop.id, {
+          items:lineItems, discount:Number(discount || 0), taxRate:Number(taxRate || 0),
+          currency, notes:notes.trim() || null, amountPaid:Number(payment.amount || 0),
+          paymentMethod:payment.method.trim(), confirm:true, expectedInvoice:expectedInvoice.current,
+          validationVersion:2,quantitiesConfirmed:financialConfirmed,totalConfirmed:financialConfirmed,confirmedTotal:total.toFixed(2),
+        }, false, { detailsConfirmed, notes:notes.trim() || null });
+        paymentFields.current?.clear(); restoredPayment.current=null;
+        Alert.alert('Collection confirmed','Server receipt: '+confirmed.completionReceiptId);
+        setPendingSave(false); setPendingState(null);
+      } else {
+        const { error } = await supabase.rpc('complete_driver_handover', { p_stop_id: stop.id, p_customer_code: code.trim(), p_notes: notes.trim() || null });
+        if (error) throw error;
+      }
+      await removeCollectionRecord(draftKey).catch(() => undefined);
       navigation.goBack();
-    } catch (e: any) { setCompletionError(isMissingBackend(e) ? 'The office must apply the driver database update before this collection can be completed.' : e?.message || 'Could not save. Check your connection and retry.'); }
+    } catch (e: any) {
+      completing.current = false;
+      const pending=session?.user.id?await pendingCollection(session.user.id,stop.id).catch(()=>null):null;setPendingSave(Boolean(pending));setPendingState(pending?(pending.state||'pending'):null);
+      setCompletionError(isMissingBackend(e) ? 'The office must apply the driver database update before this collection can be completed.' : e?.message || 'Could not save. Your request remains on this phone. Check your connection and retry.');
+    }
     finally { setBusy(null); }
   };
 
@@ -410,18 +500,18 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
     ? [['pickup_departure', 'Goods leaving pickup'], ['depot_arrival', 'Goods arriving at depot']]
     : [['depot_departure', 'Goods leaving depot'], ['delivery_arrival', 'Goods at drop-off']];
 
-  const sealPhoto = proofs.find((p) => p.proof_type === 'seal');
+  const sealPhoto = latestProof(proofs, 'seal');
 
   return (
-    <ScrollView style={styles.safe} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+    <ScrollView style={styles.safe} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
       <View style={styles.hero}><Text style={styles.stepEyebrow}>{pickup ? 'COLLECTION HANDOVER' : 'DELIVERY HANDOVER'}</Text><Text style={styles.customer}>{stop.customerName}</Text><Text style={styles.ref}>{stop.trackingNumber}</Text><Text style={styles.draftNote}>You are marked as arrived · Progress saves automatically on this device</Text></View>
 
-      {pickup ? <View style={styles.card}><Text style={styles.sectionTitle}>Verify details → collect</Text><Text style={styles.help}>Check the name, pickup address and goods with the person handing them over. No customer app is required. QR, code, photos and invoice entry are optional. Collecting does not mark the shipment paid.</Text><Pressable style={styles.outline} onPress={() => setShowVerification(!showVerification)}><Text style={styles.outlineText}>{showVerification ? 'Hide optional QR / code' : 'Use QR / code (optional)'}</Text></Pressable></View> : null}
+      {pickup ? <View style={styles.card}><Text style={styles.sectionTitle}>Verify details → collect</Text><Text style={styles.help}>Check the name, pickup address and goods with the person handing them over. No customer app is required. Check quantities and prices before collecting. QR, codes and photos are optional. Record cash separately from the total charge.</Text><Pressable style={styles.outline} onPress={() => setShowVerification(!showVerification)}><Text style={styles.outlineText}>{showVerification ? 'Hide optional QR / code' : 'Use QR / code (optional)'}</Text></Pressable></View> : null}
       {!pickup || showVerification ? <View style={styles.card}>
         <View style={styles.sectionHead}><Ionicons name="qr-code-outline" size={21} color={colors.primary}/><View style={{flex:1}}><Text style={styles.stepEyebrow}>STEP 1 · OPEN SHIPMENT</Text><Text style={styles.sectionTitle}>Verify the customer shipment QR</Text></View></View>
         {qrVerified || codeVerified ? <View style={styles.verified}><Ionicons name="shield-checkmark" size={24} color={colors.primary}/><Text style={styles.saved}>{qrVerified ? 'Correct shipment opened by QR — continue with the handover details below' : 'Shipment opened with the customer code — continue with the handover details below'}</Text></View> : <>
           <Text style={styles.help}>Ask the customer to open this shipment in their app and show its QR code. Scan it before handling or recording the goods.</Text>
-          {permission?.granted ? <View style={styles.qrCamera}><CameraView style={StyleSheet.absoluteFill} barcodeScannerSettings={{barcodeTypes:['qr']}} onBarcodeScanned={({data})=>busy!=='qr'&&verifyQr(data)}/><View style={styles.qrFrame}/></View> : <Pressable accessibilityRole="button" accessibilityLabel="Allow camera to scan customer QR" style={styles.outline} onPress={requestPermission}><Text style={styles.outlineText}>Allow camera to scan QR</Text></Pressable>}
+          {permission?.granted && scanning ? <View style={styles.qrCamera}><CameraView style={StyleSheet.absoluteFill} barcodeScannerSettings={{barcodeTypes:['qr']}} onBarcodeScanned={({data})=>void verifyQr(data)}/><View style={styles.qrFrame}/></View> : <Pressable accessibilityRole="button" accessibilityLabel="Allow camera to scan customer QR" style={styles.outline} onPress={async () => { Keyboard.dismiss(); if (permission?.granted || (await requestPermission()).granted) setScanning(true); }}><Text style={styles.outlineText}>Scan customer QR</Text></Pressable>}
           <Text style={styles.orText}>OR ENTER THE QR TOKEN MANUALLY</Text>
           <TextInput style={styles.input} value={manualQr} onChangeText={setManualQr} placeholder="Customer shipment QR token"/>
           <Pressable accessibilityRole="button" accessibilityLabel="Verify customer shipment QR" style={[styles.primary, (!manualQr.trim() || busy==='qr') && styles.disabled]} onPress={()=>verifyQr(manualQr)} disabled={!manualQr.trim() || busy==='qr'}>{busy==='qr'?<ActivityIndicator color={colors.white}/>:<Text style={styles.primaryText}>Verify and open shipment</Text>}</Pressable>
@@ -499,16 +589,21 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
         <Pressable style={styles.outline} onPress={saveCorrection} disabled={busy === 'correction'}>{busy === 'correction' ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.outlineText}>Save correction</Text>}</Pressable>
       </View> : null}
 
-      {pickup ? <Pressable style={styles.outline} onPress={() => setShowExtras(!showExtras)}><Text style={styles.outlineText}>{showExtras ? 'Hide invoice, seals & photos' : 'Invoice, seals & photos (optional)'}</Text></Pressable> : null}
+      {pickup ? <Pressable style={styles.outline} onPress={() => setShowExtras(!showExtras)}><Text style={styles.outlineText}>{showExtras ? 'Hide invoice, seals & photos' : 'Review prices, payment, seals & photos'}</Text></Pressable> : null}
+      {loadError ? <Text style={styles.help}>Could not load collection details: {loadError}. Refresh before editing.</Text> : null}
+      {draftConflict?<View style={styles.card}><Text style={styles.sectionTitle}>Review saved device prices</Text><Text style={styles.help}>The current office invoice is shown above. These local values have not been applied over it.</Text>{(draftConflict.items||[]).map((item:any,i:number)=><Text key={i}>{item.description} × {item.quantity}: {item.unitPrice} each</Text>)}<Text>Cash entered locally: {draftConflict.payment?.amount||draftConflict.amountPaid||0}</Text><Pressable style={styles.outline} disabled={busy!==null||pendingState==='pending'} onPress={()=>void resolveDraft(false)}><Text style={styles.outlineText}>Keep latest office invoice; preserve local draft in history</Text></Pressable><Pressable style={styles.outline} disabled={busy!==null} onPress={()=>void resolveDraft(true)}><Text style={styles.outlineText}>Send local values for office review</Text></Pressable></View>:null}
+      {pickup ? <View style={styles.confirmRow}><Switch value={financialConfirmed} onValueChange={setFinancialConfirmed} disabled={busy !== null || pendingState==='pending'}/><Text style={styles.confirmText}>I checked the item quantities and prices and confirm the final total of {invoiceSymbol(currency)}{total.toFixed(2)}. Zero-price items require office approval.</Text></View> : null}
+      {pendingSave ? <View style={styles.card}><Text style={styles.help}>Pending Sync / failed submission. This collection is not confirmed complete without a server receipt. Review any error and retry the saved request.</Text><Pressable style={styles.outline} disabled={busy !== null} onPress={async () => { setBusy('invoice'); try { if (!session?.user.id) return; const result = await submitCollection(session.user.id, stop.id, {}, true); paymentFields.current?.clear(); restoredPayment.current=null; if (result?.completionReceiptId) { completing.current = true; await removeCollectionRecord(draftKey).catch(() => undefined); navigation.goBack(); return; } setPendingSave(false); setPendingState(null); await load(); Alert.alert('Collection synchronized','The saved prices and payment are now available to the office.'); } catch (e:any) { if(session?.user.id){const saved=await pendingCollection(session.user.id,stop.id).catch(()=>null);setPendingState(saved?.state||'pending');} Alert.alert('Submission not confirmed',e.message); } finally { setBusy(null); } }}><Text style={styles.outlineText}>Retry pending submission</Text></Pressable></View> : null}
       {!pickup || showExtras ? <>
       {pickup ? <View style={styles.card}>
         <View style={styles.sectionHead}><Ionicons name="receipt-outline" size={21} color={colors.primary} /><Text style={styles.sectionTitle}>Collection invoice</Text></View>
         {invoiceLocked ? (
-          <View style={styles.verified}>
+          <View>
             <Ionicons name="lock-closed" size={22} color={colors.primary} />
             <Text style={styles.saved}>
               Invoice confirmed and sent — {invoiceSymbol(currency)}{total.toFixed(2)}. Only admin or finance can change it now.
             </Text>
+            <CollectionPaymentFields onDraft={payment => { restoredPayment.current=payment; if (session?.user.id && draftReady && !completing.current && pendingState!=='pending') void writeCollectionJSON(session.user.id,draftKey,{items,discount,taxRate,currency,notes,correction,sealsUsed,sealCodes,sealCondition,sealNotes,payment,expectedInvoice:expectedInvoice.current}).catch(()=>setLoadError('Payment draft could not be saved on this device.')); }} onFocus={() => setScanning(false)} ref={paymentFields} locked busy={busy !== null || pendingState==='pending'} onRecord={() => void saveInvoice(true)} />
           </View>
         ) : (
           <>
@@ -519,14 +614,14 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
             </Text>
 
             {items.map((item,index) => <View key={index} style={styles.lineItem}>
-              <View style={styles.lineHead}><Text style={styles.lineTitle}>Item {index+1}</Text>{items.length>1?<Pressable accessibilityLabel={`Remove item ${index+1}`} onPress={() => setItems((current)=>current.filter((_,i)=>i!==index))}><Ionicons name="trash-outline" size={18} color={colors.danger}/></Pressable>:null}</View>
-              <Label text="Description" /><TextInput style={styles.input} value={item.description} onChangeText={(value)=>setItems((current)=>current.map((row,i)=>i===index?{...row,description:value}:row))} multiline />
-              <View style={styles.row}><View style={styles.flex}><Label text="Quantity" /><TextInput style={styles.input} value={item.quantity} onChangeText={(value)=>setItems((current)=>current.map((row,i)=>i===index?{...row,quantity:value}:row))} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Unit price" /><TextInput style={styles.input} value={item.unitPrice} onChangeText={(value)=>setItems((current)=>current.map((row,i)=>i===index?{...row,unitPrice:value}:row))} keyboardType="decimal-pad" placeholder="0.00" /></View></View>
+              <View style={styles.lineHead}><Text style={styles.lineTitle}>Item {index+1}</Text>{items.length>1?<Pressable accessibilityLabel={`Remove item ${index+1}`} disabled={busy !== null || pendingState==='pending'} onPress={() => setItems((current)=>current.filter((_,i)=>i!==index))}><Ionicons name="trash-outline" size={18} color={colors.danger}/></Pressable>:null}</View>
+              <Label text="Description" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={item.description} onChangeText={(value)=>setItems((current)=>current.map((row,i)=>i===index?{...row,description:value}:row))} multiline />
+              <View style={styles.row}><View style={styles.flex}><Label text="Quantity" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={item.quantity} onChangeText={(value)=>setItems((current)=>current.map((row,i)=>i===index?{...row,quantity:value}:row))} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Unit price" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={item.unitPrice} onChangeText={(value)=>setItems((current)=>current.map((row,i)=>i===index?{...row,unitPrice:value}:row))} keyboardType="decimal-pad" placeholder="0.00" /></View></View>
             </View>)}
 
-            <Pressable style={styles.addItem} onPress={()=>setItems((current)=>[...current,{description:'',quantity:'1',unitPrice:''}])}><Ionicons name="add-circle-outline" size={18} color={colors.primary}/><Text style={styles.addItemText}>Add invoice item</Text></Pressable>
+            <Pressable style={styles.addItem} disabled={busy !== null || pendingState==='pending'} onPress={()=>setItems((current)=>[...current,{itemId:requestId(),description:'',quantity:'1',unitPrice:''}])}><Ionicons name="add-circle-outline" size={18} color={colors.primary}/><Text style={styles.addItemText}>Add invoice item</Text></Pressable>
 
-            <View style={styles.row}><View style={styles.flex}><Label text="Discount" /><TextInput style={styles.input} value={discount} onChangeText={setDiscount} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Tax %" /><TextInput style={styles.input} value={taxRate} onChangeText={setTaxRate} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Currency" /><TextInput style={styles.input} value={currency} onChangeText={setCurrency} autoCapitalize="characters" /></View></View>
+            <View style={styles.row}><View style={styles.flex}><Label text="Discount" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={discount} onChangeText={setDiscount} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Tax %" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={taxRate} onChangeText={setTaxRate} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Currency" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={currency} onChangeText={setCurrency} autoCapitalize="characters" /></View></View>
 
             <View style={styles.totalsBox}>
               <View style={styles.totalsRow}><Text style={styles.totalsLabel}>Subtotal</Text><Text style={styles.totalsValue}>{invoiceSymbol(currency)}{subtotal.toFixed(2)}</Text></View>
@@ -538,13 +633,10 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
             {/* Money at the door. Left blank when nothing was paid — the
                 customer settles later from their own app, and the invoice
                 simply stays unpaid. */}
-            <View style={styles.row}>
-              <View style={styles.flex}><Label text="Paid now (leave blank if nothing)" /><TextInput style={styles.input} value={amountPaid} onChangeText={setAmountPaid} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.textFaint} /></View>
-              <View style={styles.flex}><Label text="How they paid" /><TextInput style={styles.input} value={paymentMethod} onChangeText={setPaymentMethod} placeholder="Cash on collection" placeholderTextColor={colors.textFaint} /></View>
-            </View>
+            <CollectionPaymentFields onDraft={payment => { restoredPayment.current=payment; if (session?.user.id && draftReady && !completing.current && pendingState!=='pending') void writeCollectionJSON(session.user.id,draftKey,{items,discount,taxRate,currency,notes,correction,sealsUsed,sealCodes,sealCondition,sealNotes,payment,expectedInvoice:expectedInvoice.current}).catch(()=>setLoadError('Payment draft could not be saved on this device.')); }} onFocus={() => setScanning(false)} ref={paymentFields} locked={false} busy={busy !== null || pendingState==='pending'} onRecord={() => {}} />
 
-            <Pressable style={styles.outline} onPress={() => saveInvoice(false)} disabled={busy === 'invoice'}>{busy === 'invoice' ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.outlineText}>{invoiceId ? 'Save changes' : 'Save draft'}</Text>}</Pressable>
-            <Pressable style={[styles.primary, busy === 'invoice' && styles.disabled]} onPress={() => saveInvoice(true)} disabled={busy === 'invoice'}><Text style={styles.primaryText}>Confirm invoice</Text></Pressable>
+            <Pressable style={styles.outline} onPress={() => saveInvoice(false)} disabled={busy !== null || pendingState==='pending'}>{busy === 'invoice' ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.outlineText}>{invoiceId ? 'Save changes' : 'Save draft'}</Text>}</Pressable>
+            <Pressable style={[styles.primary, busy === 'invoice' && styles.disabled]} onPress={() => saveInvoice(true)} disabled={busy !== null || pendingState==='pending'}><Text style={styles.primaryText}>Confirm invoice</Text></Pressable>
             <Text style={styles.lockedNote}>Confirming sends the invoice to the office and the customer, and closes it to you.</Text>
           </>
         )}
@@ -566,7 +658,7 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
                 {sealCodes.length > 1 ? <Pressable style={styles.removeSeal} onPress={() => setSealCodes((current) => current.filter((_, i) => i !== index))}><Ionicons name="trash-outline" size={18} color={colors.danger} /></Pressable> : null}
               </View>
             ))}
-            <Pressable style={styles.addItem} onPress={() => setSealCodes((current) => [...current, ''])}><Ionicons name="add-circle-outline" size={18} color={colors.primary} /><Text style={styles.addItemText}>Add another seal code</Text></Pressable>
+            <Pressable style={styles.addItem} disabled={busy !== null || pendingState==='pending'} onPress={() => setSealCodes((current) => [...current, ''])}><Ionicons name="add-circle-outline" size={18} color={colors.primary} /><Text style={styles.addItemText}>Add another seal code</Text></Pressable>
             <Label text="Seal condition" />
             <View style={styles.chipRow}>{sealConditions.map((c) => (
               <Pressable key={c} style={[styles.chip, sealCondition === c && styles.chipActive]} onPress={() => { setSealCondition(c); setSealsSaved(false); }}>
@@ -575,12 +667,13 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
             ))}</View>
             <Label text="Seal notes (optional)" />
             <TextInput style={styles.input} value={sealNotes} onChangeText={(v) => { setSealNotes(v); setSealsSaved(false); }} placeholder="Anything unusual about the seals" placeholderTextColor={colors.textFaint} />
-            <Pressable style={[styles.photoButton, sealPhoto && styles.photoDone, { minHeight: 90 }]} onPress={() => takePhoto('seal')} disabled={busy === 'seal'}>
-              {sealPhoto?.signedUrl ? <Image source={{ uri: sealPhoto.signedUrl }} style={styles.thumbnail} /> : <Ionicons name="camera" size={23} color={colors.textMuted} />}
-              <Text style={styles.photoLabel}>{sealPhoto ? 'Retake seal photo' : 'Photograph the fitted seals'}</Text>
-            </Pressable>
+
           </>
         ) : null}
+            <Pressable style={[styles.photoButton, sealPhoto && styles.photoDone, { minHeight: 90 }]} onPress={() => takePhoto('seal')} disabled={busy !== null}>
+              {sealPhoto?.signedUrl ? <Image source={{ uri: sealPhoto.signedUrl }} style={styles.thumbnail} /> : <Ionicons name="camera" size={23} color={colors.textMuted} />}
+              <Text style={styles.photoLabel}>{sealPhoto ? 'Retake seal photo' : 'Photograph the seal codes'}</Text>
+            </Pressable>
         <Pressable style={styles.primary} onPress={saveSeals} disabled={busy === 'seals'}>{busy === 'seals' ? <ActivityIndicator color={colors.white} /> : <Text style={styles.primaryText}>{sealsSaved ? 'Update seal record' : 'Record seals'}</Text>}</Pressable>
         {sealsSaved ? <Text style={styles.saved}>Seal record saved</Text> : null}
       </View> : null}
@@ -588,13 +681,13 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
       <View style={styles.card}>
         <View style={styles.sectionHead}><Ionicons name="camera-outline" size={21} color={colors.primary} /><Text style={styles.sectionTitle}>Proof of goods</Text></View>
         <Text style={styles.help}>Photographs are timestamped, linked to this run and stop, visible to admins, and automatically deleted 48 hours after a verified delivery.</Text>
-        <Pressable style={styles.proofPreview} onPress={() => takePhoto(photoButtons[0][0])}>
-          <Image source={proofs[0]?.signedUrl ? { uri: proofs[0].signedUrl } : collectionBoxesImage} style={styles.proofImage} />
+        <Pressable disabled={busy !== null} style={styles.proofPreview} onPress={() => takePhoto(photoButtons[0][0])}>
+          <Image source={latestProof(proofs, photoButtons[0][0])?.signedUrl ? { uri: latestProof(proofs, photoButtons[0][0])!.signedUrl! } : collectionBoxesImage} style={styles.proofImage} />
           <View style={styles.cameraBadge}><Ionicons name="camera" size={18} color={colors.white} /></View>
         </Pressable>
         <View style={styles.photoGrid}>{photoButtons.map(([type, label]) => {
-          const proof = proofs.find((item) => item.proof_type === type);
-          return <Pressable key={type} style={[styles.photoButton, proof && styles.photoDone]} onPress={() => takePhoto(type)} disabled={busy === type}>
+          const proof = latestProof(proofs, type);
+          return <Pressable key={type} style={[styles.photoButton, proof && styles.photoDone]} onPress={() => takePhoto(type)} disabled={busy !== null}>
             {proof?.signedUrl ? <Image source={{ uri: proof.signedUrl }} style={styles.thumbnail} /> : <Ionicons name="camera" size={25} color={proof ? colors.primary : colors.textMuted} />}
             <Text style={styles.photoLabel}>{proof ? `Retake: ${label}` : label}</Text>
           </Pressable>;
@@ -620,9 +713,10 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
           <TextInput style={[styles.input, styles.code]} value={code} onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" maxLength={6} placeholder="000000" />
         </>}
         {pickup && sealsRequested > 0 && !sealsSaved ? <Text style={styles.helpStrong}>This booking includes {sealsRequested} seals. If they cannot be fitted or recorded, explain in the driver notes for the office.</Text> : null}
-        <Label text="Driver notes (optional)" /><TextInput style={[styles.input, styles.notes]} value={notes} onChangeText={setNotes} multiline />
+        <Label text="Driver notes (optional)" /><TextInput style={[styles.input, styles.notes]} editable={busy === null && pendingState!=='pending'} value={notes} onChangeText={setNotes} multiline />
+        {pickup ? <Text style={styles.help}>This saves and confirms the current prices and any payment before marking collected. Only the office can change confirmed prices.</Text> : null}
         {completionError ? <Text accessibilityRole="alert" style={styles.helpStrong}>{completionError}</Text> : null}
-        <Pressable style={[styles.primary, busy !== null && styles.disabled]} onPress={complete} disabled={busy !== null}>{busy === 'complete' ? <ActivityIndicator color={colors.white} /> : <Text style={styles.primaryText}>{pickup ? 'Mark collected' : 'Verify code & mark delivered'}</Text>}</Pressable>
+        <Pressable style={[styles.primary, busy !== null && styles.disabled]} onPress={complete} disabled={busy !== null || pendingState==='pending'}>{busy === 'complete' ? <ActivityIndicator color={colors.white} /> : <Text style={styles.primaryText}>{pickup ? 'Save prices & mark collected' : 'Verify code & mark delivered'}</Text>}</Pressable>
       </View>  </>}
     </ScrollView>
   );

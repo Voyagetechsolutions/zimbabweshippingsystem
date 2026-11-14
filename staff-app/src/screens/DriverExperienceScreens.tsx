@@ -333,6 +333,7 @@ export function DriverRunOverviewScreen({ navigation }: RunProps) {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />}>
         <Header title="Collections" subtitle={todayLabel()} />
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CompletedCollections')} style={styles.primaryButton}><Text style={styles.primaryText}>Completed collections and pending prices</Text></Pressable><Pressable accessibilityRole="button" onPress={() => navigation.navigate('PendingCollections')} style={styles.primaryButton}><Text style={styles.primaryText}>Pending collection sync</Text></Pressable>
 
         {/* Today's collection route and its pins — shown to any clocked-in
             driver, with no assignment needed. The assigned-run view below only

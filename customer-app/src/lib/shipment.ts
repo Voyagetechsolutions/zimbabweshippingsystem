@@ -11,6 +11,7 @@ export type Shipment = {
   collection_code?:string|null;
   delivery_code?:string|null;
   driver_status?:string|null;
+  collection_status?:string|null;
   created_at: string;
   // Cleared once an admin has confirmed the booking on the phone and locked it.
   // The stamp in metadata.confirmation is the authority; this mirrors it.
@@ -42,6 +43,13 @@ export function recipientOf(s: Shipment) {
 
 export function itemsSummary(s: Shipment): string {
   const meta = s.metadata || {};
+  const lines: any[] = Array.isArray(meta.invoice?.items) ? meta.invoice.items : [];
+  const physical = lines.filter(line => Number(line.quantity)>0 && !/door[ -]?to[ -]?door|zimbabwe door delivery|coded seal|purchased from us|premium|shipping and collection service/i.test(line.description || line.item || ''));
+  if (physical.length) {
+    const quantities = new Map<string,number>();
+    for(const line of physical){const label=String(line.description||line.item||'Item');quantities.set(label,(quantities.get(label)||0)+Number(line.quantity));}
+    return [...quantities].map(([label,quantity])=>`${quantity} × ${label}`).join('; ');
+  }
   const desc = meta.shipment?.description || meta.shipmentDetails?.description;
   if (desc) return String(desc);
   const drums = Number(meta.shipment?.drums || 0);
@@ -60,7 +68,7 @@ export function itemsSummary(s: Shipment): string {
  */
 export function invoiceOf(s: Shipment) {
   const invoice = s.metadata?.invoice;
-  if (!invoice) return null;
+  if (!invoice || invoice.deletedAt) return null;
   // A booking prices itself the moment it is made, but that is an estimate,
   // not a bill. The office raises the invoice after the confirmation call, and
   // an invoice number is what says they have. Showing "Payment due" for a

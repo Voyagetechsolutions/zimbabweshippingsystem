@@ -1,6 +1,7 @@
+import { retryPendingCollections } from './src/lib/collectionSubmission';
 import 'react-native-gesture-handler';
 import React, { useEffect, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator, Platform, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
@@ -171,6 +172,16 @@ function NotAuthorized() {
 }
 
 function Root() {
+  const collectionSession=useAuth().session;
+  useEffect(()=>{
+    const user=collectionSession?.user.id;if(!user)return;let stopped=false,running=false;
+    const flush=async()=>{if(stopped||running||(AppState.currentState && AppState.currentState!=='active'))return;running=true;try{await retryPendingCollections(user);}finally{running=false;}};
+    void flush();const timer=setInterval(()=>void flush(),30000);
+    const sub=AppState.addEventListener('change',state=>{if(state==='active')void flush();});
+    const online=()=>void flush();if(Platform.OS==='web')window.addEventListener('online',online);
+    return()=>{stopped=true;clearInterval(timer);sub.remove();if(Platform.OS==='web')window.removeEventListener('online',online);};
+  },[collectionSession?.user.id]);
+
   const { loading, session, dashboardRole, driverType, roleReady } = useAuth();
   const { viewRole, ready } = useViewRole();
   // Three states, not two. `catch(() => setConfigReady(false))` left the app on

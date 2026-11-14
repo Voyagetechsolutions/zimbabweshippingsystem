@@ -1,3 +1,4 @@
+import { doorDeliveryFee } from '@/utils/bookingRules';
 import React, { useState, useEffect } from 'react';
 import TabHeader from '@/components/admin/TabHeader';
 import { Button } from '@/components/ui/button';
@@ -32,7 +33,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { useAdminCountry } from '@/contexts/AdminCountryContext';
-import { getRouteForPostalCode, getIrelandRouteForCity, irelandCities, initializeRouteCache } from '@/utils/postalCodeUtils';
+import { getRouteForPostalCode, irelandCities, initializeRouteCache } from '@/utils/postalCodeUtils';
 import {
   fetchCollectionOffer,
   reconcileChoice,
@@ -94,7 +95,7 @@ const ManualBookingTab: React.FC = () => {
   const cataloguePrice=(id:string)=>{const item=business.catalogue.find((row)=>row.id===id);return Number(selectedCountry==='Ireland'?item?.priceIE:item?.priceUK)||0;};
   const getDrumPrice=(_quantity:number)=>cataloguePrice('plastic_drum');
   const sealPrice=cataloguePrice('seal');
-  const DOOR_TO_DOOR_PRICE=business.fees.doorDeliveryPerAddress;
+
 
   const [formData, setFormData] = useState<FormData>({
     senderFirstName: '',
@@ -122,6 +123,7 @@ const ManualBookingTab: React.FC = () => {
     bookingSource: 'WhatsApp',
   });
 
+  const DOOR_TO_DOOR_PRICE=doorDeliveryFee(selectedCountry,business.fees);
   const updateField = (field: keyof FormData, value: any) => {
     setFormData(prev => ({ ...prev, [field]: value }));
   };
@@ -145,9 +147,8 @@ const ManualBookingTab: React.FC = () => {
 
     setLoadingSchedule(true);
     try {
-      const route = isIreland
-        ? getIrelandRouteForCity(formData.pickupCity)
-        : getRouteForPostalCode(postcodeOrCity);
+      await initializeRouteCache();
+      const route = getRouteForPostalCode(formData.pickupPostcode, selectedCountry, formData.pickupCity);
 
       if (!route) {
         setCollectionRoute(null);
@@ -172,14 +173,8 @@ const ManualBookingTab: React.FC = () => {
     initializeRouteCache();
   }, []);
 
-  // Effect to detect route when postal code or city changes
-  useEffect(() => {
-    if (selectedCountry === 'Ireland' && formData.pickupCity) {
-      fetchCollectionSchedule(formData.pickupCity);
-    } else if (formData.pickupPostcode) {
-      fetchCollectionSchedule(formData.pickupPostcode);
-    }
-  }, [formData.pickupPostcode, formData.pickupCity, selectedCountry]);
+  // City/address edits never select a different route.
+  useEffect(() => { fetchCollectionSchedule(selectedCountry === 'Ireland' ? formData.pickupCity : formData.pickupPostcode); }, [formData.pickupPostcode, formData.pickupCity, selectedCountry]);
 
   const calculateBaseTotal = () => {
     let total = 0;
@@ -554,7 +549,7 @@ const ManualBookingTab: React.FC = () => {
                     value={formData.pickupCity}
                     onChange={(e) => {
                       updateField('pickupCity', e.target.value);
-                      updateField('pickupPostcode', 'N/A');
+
                     }}
                   />
                   <datalist id="ireland-cities">
@@ -562,6 +557,8 @@ const ManualBookingTab: React.FC = () => {
                       <option key={item.city} value={item.city} />
                     ))}
                   </datalist>
+                  <Label htmlFor="postcode" className="block mt-3">Postal code / Eircode</Label>
+                  <Input id="postcode" value={formData.pickupPostcode} placeholder="D01 F2P8 or BT1 1AA" onChange={(e) => updateField('pickupPostcode', e.target.value)} />
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-4">
@@ -586,6 +583,7 @@ const ManualBookingTab: React.FC = () => {
                 </div>
               )}
 
+              {!loadingSchedule && !collectionRoute && formData.pickupPostcode.trim() && <p role="status" className="text-sm text-amber-800">Collection route needs confirmation. No route is mapped to this postal code.</p>}
               {/* Collection Info */}
               {collectionRoute && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">

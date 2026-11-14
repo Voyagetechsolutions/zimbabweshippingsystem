@@ -178,12 +178,12 @@ const ZimmyAdminTab = () => {
       acc[invoice.currency] = (acc[invoice.currency] || 0) + invoice.balance;
       return acc;
     }, {});
-    const intentCounts = chatEvents.reduce((acc: Record<string, number>, event) => {
+    const intentCounts = chatEvents.reduce<Record<string, number>>((acc: Record<string, number>, event) => {
       const intent = event.intent || 'general';
       acc[intent] = (acc[intent] || 0) + 1;
       return acc;
     }, {});
-    const routeCounts = shipments.reduce((acc: Record<string, number>, shipment) => {
+    const routeCounts = shipments.reduce<Record<string, number>>((acc: Record<string, number>, shipment) => {
       const route = routeOf(shipment);
       acc[route] = (acc[route] || 0) + 1;
       return acc;
@@ -420,7 +420,7 @@ const ZimmyAdminTab = () => {
               ) : analytics.intents.slice(0, 8).map(([intent, count]) => (
                 <div key={intent}>
                   <div className="mb-1 flex items-center justify-between text-sm">
-                    <span className="capitalize">{intent.replaceAll('_', ' ')}</span>
+                    <span className="capitalize">{intent.replace(/_/g, ' ')}</span>
                     <span className="font-semibold">{count}</span>
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-zim-green" style={{ width: `${Math.max(8, (Number(count) / maxIntent) * 100)}%` }} /></div>

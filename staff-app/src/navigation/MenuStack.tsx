@@ -1,3 +1,6 @@
+import CustomerActivityScreen from '../screens/admin/CustomerActivityScreen';
+import CompanyActivityScreen from '../screens/admin/CompanyActivityScreen';
+import CollectionReconciliationScreen from '../screens/admin/CollectionReconciliationScreen';
 import PaymentProofsScreen from '../screens/admin/PaymentProofsScreen';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -47,6 +50,8 @@ export default function MenuStack() {
       }}
     >
       <Stack.Screen name="MenuHome" component={MenuScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="CustomerActivity" component={CustomerActivityScreen} options={{ title: "Customer activity" }} />
+      <Stack.Screen name="CompanyActivity" component={CompanyActivityScreen} options={{ title: 'Company activity' }} />
       <Stack.Screen name="ManualBooking" component={ManualBookingScreen} options={{ title: 'Manual Booking' }} />
       <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: '' , headerShadowVisible: false }} />
       <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ title: 'Customer' }} />
@@ -66,6 +71,7 @@ export default function MenuStack() {
       <Stack.Screen name="PaymentDetails" component={PaymentDetailsScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Reconciliation" component={ReconciliationScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Invoices" component={InvoicesScreen} options={{ title: 'Invoices' }} />
+      <Stack.Screen name="CollectionReconciliation" component={CollectionReconciliationScreen} options={{title:"Collection reconciliation"}} />
       <Stack.Screen name="Reports" component={ReportsScreen} options={{ title: '', headerShadowVisible: false }} />
       <Stack.Screen name="Analytics" component={AnalyticsScreen} options={{ title: '', headerShadowVisible: false }} />
       <Stack.Screen name="FinanceOverview" component={FinanceOverviewScreen} options={{ headerShown: false }} />

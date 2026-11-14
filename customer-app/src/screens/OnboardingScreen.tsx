@@ -9,7 +9,7 @@ import { Button, Field, FlagStripe } from '../components/ui';
 import { colors, radius, spacing } from '../theme';
 import { useAppTheme, useThemedStyles } from '../context/ThemeContext';
 import { parseCollectionDate, longDate } from '../lib/format';
-import { lookupUkPostcode, normalizePostcode, outwardCode, routeForIrelandCity, routeForUkPostcode, scheduleMatchesPostcode } from '../lib/postcode';
+import { lookupUkPostcode, normalizePostcode, outwardCode, routeForCollectionPostcode, scheduleMatchesPostcode } from '../lib/postcode';
 import { useBusinessConfig } from '../lib/businessConfig';
 import { pickNextCollection } from '../lib/collectionSchedule';
 
@@ -39,11 +39,11 @@ export default function OnboardingScreen() {
   }, []);
 
   const isIreland = country === 'Ireland';
-  const ukRoute = useMemo(() => routeForUkPostcode(postcode), [postcode]);
-  const routeHint = isIreland ? routeForIrelandCity(city, schedules) : ukRoute.route;
+  const ukRoute = useMemo(() => routeForCollectionPostcode(postcode, country, city), [postcode, city, country, business.routeCoverage]);
+  const routeHint = ukRoute.route;
 
   // UK: resolve the typed postcode to its town via postcodes.io (debounced),
-  // and auto-fill the city so the collection route appears without extra typing.
+  // and auto-fill the city as part of the pickup address.
   useEffect(() => {
     if (isIreland) { setUkLookup(null); return; }
     const clean = normalizePostcode(postcode);
@@ -61,22 +61,19 @@ export default function OnboardingScreen() {
   }, [postcode, isIreland]);
 
   // The user has typed enough for a meaningful route lookup.
-  const lookupReady = isIreland
-    ? city.trim().length >= 3
-    : Boolean(ukLookup) || city.trim().length >= 3 || outwardCode(postcode).length >= 2;
+  const lookupReady = isIreland ? city.trim().length >= 2 : normalizePostcode(postcode).length >= 2;
 
   // Live collection-area match: one entry per route with its next pickup date.
   const matchedRoutes = useMemo(() => {
     if (!lookupReady) return [];
     const wantIreland = isIreland;
-    const townCandidates = wantIreland ? [city] : [city, ...(ukLookup?.candidates || [])];
     const byRoute = new Map<string, Date | null>();
     schedules
       .filter((s) => {
         const c = String(s.country || 'UK').toLowerCase();
         return wantIreland ? c.includes('ireland') : !c.includes('ireland');
       })
-      .filter((s) => s.route === routeHint || townCandidates.some((town) => scheduleMatchesPostcode(s.areas, postcode, town, country)))
+      .filter((s) => scheduleMatchesPostcode(s.areas, postcode, city, country, s.route))
       .forEach((s) => {
         const date = parseCollectionDate(s.pickup_date);
         const upcoming = date && date.getTime() >= Date.now() - 86400000 ? date : null;
@@ -157,7 +154,7 @@ export default function OnboardingScreen() {
           <Text style={[s.title, { color: palette.text }]}>Set up your shipping profile</Text>
           <Text style={[s.sub, { color: palette.textMuted }]}>
             {isIreland
-              ? 'Your city connects you to a monthly collection route.'
+              ? 'Your postal code / Eircode connects you to a collection route.'
               : 'Your postcode connects you to a monthly collection route.'}
           </Text>
 
@@ -203,9 +200,7 @@ export default function OnboardingScreen() {
                   <Text style={[s.routeDate, { color: palette.textMuted }]}>
                     {m.date
                       ? `Next collection: ${longDate(m.date)}`
-                      : nextPublished
-                        ? `Next collection: ${longDate(nextPublished.date)} (${nextPublished.route})`
-                        : 'We will confirm your collection date'}
+                      : 'We will confirm your collection date'}
                   </Text>
                 </View>
               ))}

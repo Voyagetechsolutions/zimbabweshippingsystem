@@ -27,6 +27,7 @@ const Contact = lazy(() => import('@/pages/Contact'));
 const Auth = lazy(() => import('@/pages/Auth'));
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const Account = lazy(() => import('@/pages/Account'));
+const ResetPassword = lazy(() => import('@/pages/ResetPassword'));
 const AuthCallback = lazy(() => import('@/pages/AuthCallback'));
 const AboutUs = lazy(() => import('@/pages/AboutUs'));
 const FAQ = lazy(() => import('@/pages/FAQ'));
@@ -53,6 +54,8 @@ const CustomQuoteRequest = lazy(() => import('@/pages/CustomQuoteRequest'));
 const Links = lazy(() => import('@/pages/Links'));
 const Feedback = lazy(() => import('@/pages/Feedback'));
 const DeleteAccount = lazy(() => import('@/pages/DeleteAccount'));
+const Reports = lazy(() => import('@/pages/Reports'));
+const SuperAdminDashboard = lazy(() => import('@/pages/SuperAdminDashboard'));
 const SetStaffPassword = lazy(() => import('@/pages/SetStaffPassword'));
 
 const queryClient = new QueryClient();
@@ -77,7 +80,9 @@ function AppRoutes() {
       <Route path="/" element={<Index />} />
       <Route path="/auth" element={<RedirectIfAuthenticated><Auth /></RedirectIfAuthenticated>} />
       <Route path="/auth/callback" element={<AuthCallback />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/track" element={<Track />} />
+      <Route path="/reports" element={<Reports />} />
       <Route path="/pricing" element={<Pricing />} />
       <Route path="/services" element={<Services />} />
       <Route path="/contact" element={<Contact />} />
@@ -102,6 +107,7 @@ function AppRoutes() {
       <Route path="/book" element={<SimpleBooking />} />
       <Route path="/book-shipment" element={<BookShipment />} />
       <Route path="/dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
+        <Route path="/super-admin" element={<RequireAuth><SuperAdminDashboard /></RequireAuth>} />
       <Route path="/account" element={<RequireAuth><Account /></RequireAuth>} />
       <Route path="/shipment/:id" element={<ShipmentDetails />} />
       <Route path="/admin/gallery" element={<RequireAdmin><GalleryAdmin /></RequireAdmin>} />

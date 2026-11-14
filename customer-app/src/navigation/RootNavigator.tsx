@@ -3,7 +3,7 @@ import { NavigationContainer, createNavigationContainerRef } from '@react-naviga
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import { ActivityIndicator, View, Text, Image, ImageBackground, StyleSheet } from 'react-native';
+import { ActivityIndicator, AppState, View, Text, Image, ImageBackground, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { colors } from '../theme';
 import HomeScreen from '../screens/HomeScreen';
@@ -12,6 +12,7 @@ import ZimmyScreen from '../screens/ZimmyScreen';
 import ScheduleScreen from '../screens/ScheduleScreen';
 import AccountScreen from '../screens/AccountScreen';
 import BookScreen from '../screens/BookScreen';
+import TrackingScreen from '../screens/TrackingScreen';
 import ShipmentDetailScreen from '../screens/ShipmentDetailScreen';
 import AuthScreen from '../screens/AuthScreen';
 import OnboardingScreen from '../screens/OnboardingScreen';
@@ -26,6 +27,7 @@ import EditShipmentScreen from '../screens/EditShipmentScreen';
 import ConfirmCollectionScreen from '../screens/ConfirmCollectionScreen';
 import { useAuth } from '../context/AuthContext';
 import { useAppTheme } from '../context/ThemeContext';
+import { listenForPhoneNotification, registerPhoneNotifications } from '../lib/phoneNotifications';
 import { IMG } from '../img';
 
 const Tab = createBottomTabNavigator();
@@ -86,6 +88,19 @@ export default function RootNavigator() {
     AsyncStorage.getItem(WELCOME_KEY).then((v) => setWelcomeSeen(v === '1')).catch(() => setWelcomeSeen(true));
   }, []);
 
+  const userId = session?.user.id;
+  const onboarded = profile?.onboarding_completed;
+  useEffect(() => {
+    if (!userId || !onboarded || loading || welcomeSeen === null) return;
+    const register = () => { void registerPhoneNotifications().catch(() => {}); };
+    register();
+    const appState = AppState.addEventListener('change', (state) => { if (state === 'active') register(); });
+    const unsubscribe = listenForPhoneNotification((notificationId) => {
+      if (navRef.isReady()) navRef.navigate('Notifications', { notificationId });
+    });
+    return () => { appState.remove(); unsubscribe(); };
+  }, [userId, onboarded, loading, welcomeSeen]);
+
   if (loading || welcomeSeen === null) return <Splash />;
   if (!session && !welcomeSeen) {
     return (
@@ -104,6 +119,7 @@ export default function RootNavigator() {
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         <Stack.Screen name="Tabs" component={Tabs} />
         <Stack.Screen name="Book" component={BookScreen} />
+        <Stack.Screen name="Tracking" component={TrackingScreen} />
         <Stack.Screen name="ShipmentDetail" component={ShipmentDetailScreen} />
         <Stack.Screen name="Auth" component={AuthScreen} options={{ presentation: 'modal' }} />
         <Stack.Screen name="Notifications" component={NotificationsScreen} />

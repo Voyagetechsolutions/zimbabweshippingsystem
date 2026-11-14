@@ -446,6 +446,7 @@ export default function DriverDashboardScreen({ navigation }: Props) {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
       >
+        <Pressable accessibilityRole="button" style={styles.secondaryButton} onPress={() => navigation.navigate('CompletedCollections')}><Text style={styles.secondaryText}>Completed collections and pending prices</Text></Pressable><Pressable accessibilityRole="button" style={styles.secondaryButton} onPress={() => navigation.navigate('PendingCollections')}><Text style={styles.secondaryText}>Pending collection sync</Text></Pressable>
         <View style={styles.header}>
           <View>
             <Text style={styles.greeting}>{greeting()},</Text>

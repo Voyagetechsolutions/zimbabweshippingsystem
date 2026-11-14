@@ -46,7 +46,7 @@ const BusinessInformation = () => {
           <p>
             Standard advertised prices appear on our <Link to="/pricing">Pricing page</Link>. Custom or
             unusually sized goods require a written quote. Known additional charges, including any selected
-            pay-on-arrival premium, special packaging, storage, customs/destination charge or failed-service
+            special packaging, storage, customs/destination charge or failed-service
             charge, must be communicated before they become payable. Customs duties and taxes imposed by
             authorities are not included unless the booking confirmation expressly says otherwise.
           </p>

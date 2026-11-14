@@ -125,7 +125,7 @@ const PickupZonesManagementTab = () => {
         .order('created_at', { ascending: false });
 
       if (shipmentsError) throw shipmentsError;
-      setShipments(shipmentsData || []);
+      setShipments((shipmentsData || []).map(row => ({ ...row, metadata: row.metadata as Shipment['metadata'] })));
 
     } catch (error: any) {
       console.error('Error fetching data:', error);

@@ -97,7 +97,6 @@ interface PickupZone {
   name: string;
   postal_codes: string[];
   is_active: boolean;
-  pricing_tier: string;
 }
 
 const SystemSettingsTab = () => {
@@ -178,9 +177,9 @@ const SystemSettingsTab = () => {
 
   const fetchPickupZones = async () => {
     try {
-      const {data,error}=await supabase.from('pickup_zones').select('id,name,postal_codes,is_active,pricing_tier').order('name');
+      const {data,error}=await supabase.from('pickup_zones').select('id,name,areas,active').order('name');
       if(error)throw error;
-      setPickupZones((data||[]) as PickupZone[]);
+      setPickupZones((data || []).map(zone => ({ id: zone.id, name: zone.name, postal_codes: zone.areas || [], is_active: zone.active })));
     } catch (error) {
       console.error('Error fetching pickup zones:', error);
       toast({
@@ -265,7 +264,7 @@ const SystemSettingsTab = () => {
   const toggleZoneStatus = async (zoneId: string) => {
     const zone=pickupZones.find((item)=>item.id===zoneId);
     if(!zone)return;
-    const {error}=await supabase.from('pickup_zones').update({is_active:!zone.is_active}).eq('id',zoneId);
+    const {error}=await supabase.from('pickup_zones').update({active:!zone.is_active}).eq('id',zoneId);
     if(error){toast({title:'Error',description:'Failed to update pickup zone',variant:'destructive'});return;}
     setPickupZones(zones =>
       zones.map(zone =>
@@ -670,7 +669,7 @@ const SystemSettingsTab = () => {
                         <tr key={zone.id} className="border-b">
                           <td className="py-3 px-4">{zone.name}</td>
                           <td className="py-3 px-4">{zone.postal_codes.join(', ')}</td>
-                          <td className="py-3 px-4 capitalize">{zone.pricing_tier}</td>
+                          <td className="py-3 px-4 capitalize">{'—'}</td>
                           <td className="py-3 px-4">
                             <Switch
                               checked={zone.is_active}

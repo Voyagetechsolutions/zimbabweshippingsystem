@@ -39,6 +39,7 @@ const Track = () => {
     }
 
     setError('');
+    setTrackingResult(null);
     setIsTracking(true);
 
     try {

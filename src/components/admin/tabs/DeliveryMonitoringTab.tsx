@@ -87,7 +87,7 @@ const DeliveryMonitoringTab = () => {
       const transformedDeliveries: Delivery[] = (data || []).map(shipment => ({
         id: shipment.id,
         tracking_number: shipment.tracking_number,
-        recipient_name: shipment.metadata?.recipient?.name || 'Unknown',
+        recipient_name: (shipment.metadata as Delivery['metadata'])?.recipient?.name || 'Unknown',
         status: shipment.status,
         last_location: shipment.origin,
         updated_at: shipment.updated_at,

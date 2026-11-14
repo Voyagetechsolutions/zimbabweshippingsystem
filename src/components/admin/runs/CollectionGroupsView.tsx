@@ -1,3 +1,4 @@
+import CollectionGroupStatus from './CollectionGroupStatus';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft, ChevronRight, HelpCircle, List, Loader2, Map as MapIcon, RefreshCcw, UserMinus, UserPlus, Users,
@@ -144,6 +145,7 @@ export default function CollectionGroupsView({ onBack, onOpenRun, onOpenGroup, o
               return (
                 <Card key={row.run_id!}>
                   <CardContent className="space-y-3 p-4">
+                    <CollectionGroupStatus runId={row.run_id!} onUpdated={()=>void load()}/>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold">{row.route}</p>

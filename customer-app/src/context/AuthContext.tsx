@@ -5,6 +5,7 @@ import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { clearPhoneNotificationsOnSignOut } from '../lib/phoneNotifications';
 
 // Customer accounts are the same Supabase auth users as the website —
 // one account works everywhere.
@@ -241,6 +242,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loadProfile]);
 
   const signOut = useCallback(async () => {
+    await clearPhoneNotificationsOnSignOut().catch(() => {});
     await supabase.auth.signOut();
   }, []);
   const refreshProfile=useCallback(async()=>{if(session?.user.id)await loadProfile(session.user.id);},[session?.user.id,loadProfile]);

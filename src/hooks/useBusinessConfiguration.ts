@@ -3,7 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 
 export type WebBusinessConfiguration = {
   catalogue: Array<{ id: string; label: string; priceUK: number | null; priceIE: number | null; note?: string; description?: string }>;
-  fees: { doorDeliveryPerAddress: number; doorCollection: number; referralDiscount: number; payOnArrivalPremiumPercent: number; metalDrumPurchase?: number; plasticDrumPurchase?: number; quoteValidityDays?: number; /** Total at or above which the standard method is split. */ depositThreshold?: number; /** Percentage payable upfront above that threshold. */ depositPercent?: number };
+  fees: { doorDeliveryPerAddress: number; doorDeliveryIreland?: number; doorCollection: number; referralDiscount: number; payOnArrivalPremiumPercent: number; metalDrumPurchase?: number; plasticDrumPurchase?: number; quoteValidityDays?: number; /** Total at or above which the standard method is split. */ depositThreshold?: number; /** Percentage payable upfront above that threshold. */ depositPercent?: number };
   payments: { methods: Array<{ id: string; label: string; note?: string }>; otherProviders: Array<{ id: string; label: string }>; otherPaymentInstructions?: { sendTo?: string; reference?: string } };
   company: Record<string, string>;
   routeCoverage: { restrictedPrefixes: string[]; routes: Array<{ route: string; prefixes: string[]; areas: string[] }> };

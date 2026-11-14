@@ -1,5 +1,11 @@
+import {hasPickupAddress} from '@/utils/bookingEntry';
+import { bookingStepIssues } from '@/utils/bookingValidation';
+import { BookingFieldError, BookingNotice } from './booking/BookingFeedback';
+import SavedShipmentDetails from './SavedShipmentDetails';
+import { templateFromWeb, webFromTemplate } from '@/utils/shipmentTemplates';
+import { doorDeliveryFee, drumPurchaseFee } from '@/utils/bookingRules';
 import { useNavigate } from 'react-router-dom';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,8 +22,8 @@ import {
   type CollectionOffer,
 } from '@/utils/collectionOptions';
 import BookingReceipt from '@/components/BookingReceipt';
-import { getRouteForPostalCode, getIrelandRouteForCity, irelandCities, initializeRouteCache } from '@/utils/postalCodeUtils';
-import { paymentBreakdown, policyFromConfig } from '@/utils/paymentTerms';
+import { getRouteForPostalCode, irelandCities, initializeRouteCache } from '@/utils/postalCodeUtils';
+import { collectionPaymentPolicy, paymentBreakdown, VERIFY_PAYMENT_DETAILS } from '@/utils/paymentTerms';
 import { useAuth } from '@/contexts/AuthContext';
 import PostcodeField from '@/components/address/PostcodeField';
 import AddressSearchField from '@/components/address/AddressSearchField';
@@ -86,7 +92,7 @@ interface FormData {
   purchaseDrumQuantity: number;
 
   // Payment (moved to step 5)
-  paymentMethod: 'standard' | 'cashOnCollection' | 'payOnArrival';
+  paymentMethod: 'standard' | 'cashOnCollection';
 
   // Payment Schedule (for standard payment)
   usePaymentSchedule: boolean;
@@ -339,10 +345,13 @@ export const SimplifiedBookingForm = () => {
   const getIrelandDrumPrice=(_quantity:number)=>price('plastic_drum','Ireland');
   const getTrunkPrice=(_quantity:number)=>price('trunk',formData?.pickupCountry||'Ireland');
   const getMetalSealPrice=(country:string)=>price('seal',country);
-  const DOOR_TO_DOOR_PRICE=business.fees.doorDeliveryPerAddress;
-  const metalDrumPurchase=business.fees.metalDrumPurchase||0;
-  const plasticDrumPurchase=business.fees.plasticDrumPurchase||0;
+
   const [currentStep, setCurrentStep] = useState(1);
+  const [paymentConfirmed, setPaymentConfirmed] = useState(false);
+  const [countryChosen,setCountryChosen]=useState(false);
+  const [entryLoading,setEntryLoading]=useState(true);
+  const [validatedStep, setValidatedStep] = useState<number | null>(null);
+  const [submissionMessage, setSubmissionMessage] = useState('');
   const [showSecondPhone, setShowSecondPhone] = useState(false);
   const [showReceiverSecondPhone, setShowReceiverSecondPhone] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -355,6 +364,7 @@ export const SimplifiedBookingForm = () => {
   // the receipt and `metadata.collection.date` have always used.
   const [collectionOffer, setCollectionOffer] = useState<CollectionOffer>(EMPTY_OFFER);
   const [chosenDateId, setChosenDateId] = useState<string | null>(null);
+  const collectionRequest = useRef(0);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const chosenCollection = reconcileChoice(collectionOffer.options, chosenDateId);
   const collectionDate = chosenCollection?.label ?? null;
@@ -412,8 +422,11 @@ export const SimplifiedBookingForm = () => {
     paymentSchedule: [],
   });
 
+  const DOOR_TO_DOOR_PRICE=doorDeliveryFee(formData.pickupCountry,business.fees);
+
+  useEffect(() => { if (!/ireland/i.test(formData.pickupCountry) && formData.includeTrunks) setFormData(f=>({...f,includeTrunks:false,trunkQuantity:0})); },[formData.pickupCountry,formData.includeTrunks]);
   const updateField = (field: keyof FormData, value: any) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    setFormData(prev => field==='pickupCountry'&&prev.pickupCountry!==value?({...prev,pickupCountry:value,pickupAddress:'',pickupCity:'',pickupPostcode:''}):({ ...prev, [field]: value }));
   };
 
   // Initialize route cache on component mount
@@ -444,7 +457,7 @@ export const SimplifiedBookingForm = () => {
   // Prefill a signed-in customer's own details from their saved profile so they
   // don't retype what we already hold. Anything they've already typed wins.
   useEffect(() => {
-    if (!user) return;
+    if (!user) {setEntryLoading(false);return;}
     let cancelled = false;
     (async () => {
       // Cast: src/integrations/supabase/types.ts is generated and stale — it
@@ -457,6 +470,11 @@ export const SimplifiedBookingForm = () => {
         .maybeSingle();
       if (cancelled) return;
       const profile = data as unknown as Record<string, string | null> | null;
+      const {data:pickupRows}=await (supabase as any).from('customer_addresses').select('address_line1,address_line2,city,postal_code,country,is_default').eq('user_id',user.id).eq('address_type','pickup').order('is_default',{ascending:false}).limit(1);
+      if(cancelled)return;
+      const saved=pickupRows?.[0];
+      const pickup={address:profile?.pickup_address||saved?.address_line1,city:profile?.pickup_city||saved?.city,country:profile?.pickup_address?profile?.country:saved?.country};
+      if(hasPickupAddress(pickup))setCountryChosen(true);
       const nameParts = String(profile?.full_name || '').trim().split(/\s+/);
       setFormData((prev) => ({
         ...prev,
@@ -464,11 +482,12 @@ export const SimplifiedBookingForm = () => {
         senderLastName: prev.senderLastName || profile?.last_name || nameParts.slice(1).join(' ') || '',
         senderEmail: prev.senderEmail || profile?.email || user.email || '',
         senderPhone: prev.senderPhone || profile?.phone_number || '',
-        pickupAddress: prev.pickupAddress || profile?.pickup_address || '',
-        pickupCity: prev.pickupCity || profile?.pickup_city || '',
-        pickupPostcode: prev.pickupPostcode || profile?.postal_code || '',
+        pickupAddress: prev.pickupAddress || pickup.address || '',
+        pickupCity: prev.pickupCity || pickup.city || '',
+        pickupPostcode: prev.pickupPostcode || profile?.postal_code || saved?.postal_code || '',
+        pickupCountry: hasPickupAddress(pickup)?(/ireland/i.test(pickup.country||'')?'Ireland':'England'):prev.pickupCountry,
       }));
-    })();
+    })().catch(()=>{}).finally(()=>{if(!cancelled)setEntryLoading(false);});
     return () => { cancelled = true; };
   }, [user]);
 
@@ -476,26 +495,30 @@ export const SimplifiedBookingForm = () => {
    * Which route covers this address, and which of its collections are open.
    *
    * The route comes from `app_configuration.uk_route_coverage` (UK postcode
-   * prefixes) or the Ireland city map — the one place that decision is made.
+   * prefixes) or explicit Irish postcode prefixes — the one place that decision is made.
    * The dates then come from a single RPC. This used to be three chained
    * `.single()` queries guessing at the " ROUTE" suffix, and because `.single()`
    * errors on anything but exactly one row it could only ever surface one date;
    * the server normalises the suffix now and returns them all.
    */
   const fetchCollectionSchedule = async (postcodeOrCity: string) => {
+    const request = ++collectionRequest.current;
     if (!postcodeOrCity || postcodeOrCity.length < 2) {
       setCollectionRoute(null);
       setCollectionOffer(EMPTY_OFFER);
+      setLoadingSchedule(false);
       return;
     }
 
     const isIreland = formData.pickupCountry === 'Ireland' || formData.pickupCountry === 'Northern Ireland';
 
     setLoadingSchedule(true);
+    setCollectionRoute(null);
+    setCollectionOffer(EMPTY_OFFER);
     try {
-      const route = isIreland
-        ? getIrelandRouteForCity(formData.pickupCity)
-        : getRouteForPostalCode(postcodeOrCity);
+      await initializeRouteCache();
+      if (request !== collectionRequest.current) return;
+      const route = isIreland ? getRouteForPostalCode(formData.pickupPostcode, formData.pickupCountry, formData.pickupCity) : getRouteForPostalCode(postcodeOrCity, formData.pickupCountry);
 
       if (!route) {
         setCollectionRoute(null);
@@ -504,6 +527,7 @@ export const SimplifiedBookingForm = () => {
       }
 
       const offer = await fetchCollectionOffer(route);
+      if (request !== collectionRequest.current) return;
       setCollectionRoute(offer.route || route);
       setCollectionOffer(offer);
       // Drop a choice the new route does not offer — keeping it would book a
@@ -511,168 +535,65 @@ export const SimplifiedBookingForm = () => {
       // to the soonest date, so a real answer is always on screen.
       setChosenDateId((prev) => (offer.options.some((o) => o.id === prev) ? prev : null));
     } catch (error) {
+      if (request !== collectionRequest.current) return;
       console.error('Could not load the collection dates for this address:', error);
+      setCollectionRoute(null);
       setCollectionOffer(EMPTY_OFFER);
     } finally {
-      setLoadingSchedule(false);
+      if (request === collectionRequest.current) setLoadingSchedule(false);
     }
   };
 
   // Effect to detect route when postal code changes
+  const routingCity=/ireland/i.test(formData.pickupCountry)?formData.pickupCity:'';
   useEffect(() => {
-    if (formData.pickupPostcode) {
-      fetchCollectionSchedule(formData.pickupPostcode);
-    }
-  }, [formData.pickupPostcode, formData.pickupCountry, formData.pickupCity]);
+    fetchCollectionSchedule(/ireland/i.test(formData.pickupCountry) ? formData.pickupCity : formData.pickupPostcode);
+    return () => { collectionRequest.current += 1; };
+  }, [formData.pickupPostcode, routingCity, formData.pickupCountry]);
 
+  const stepIssues = validatedStep === currentStep
+    ? bookingStepIssues(currentStep, formData, Boolean(user), pickupCoverage.status)
+    : [];
+  const fieldMessage = (id: string) => stepIssues.find(issue => issue.fieldId === id)?.message;
+  const fieldProps = (id: string) => ({
+    'aria-invalid': Boolean(fieldMessage(id)),
+    'aria-describedby': fieldMessage(id) ? `${id}-error` : undefined,
+  });
+  const fieldError = (id: string) => <BookingFieldError id={id} message={fieldMessage(id)} />;
+  const focusField = (id: string) => {
+    requestAnimationFrame(() => {
+      const element = document.getElementById(id);
+      element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      element?.focus({ preventScroll: true });
+    });
+  };
   const validateStep = (step: number): boolean => {
-    const isIreland = formData.pickupCountry === 'Ireland' || formData.pickupCountry === 'Northern Ireland';
-
-    switch (step) {
-      case 1:
-        // For Ireland, postal code is not required (city dropdown used instead)
-        const postcodeRequired = !isIreland;
-
-        if (!formData.senderFirstName || !formData.senderLastName || !formData.senderEmail ||
-            !formData.senderPhone || !formData.pickupAddress || !formData.pickupCity ||
-            (postcodeRequired && !formData.pickupPostcode)) {
-          toast({
-            title: 'Missing Information',
-            description: 'Please fill in all required fields.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        // Basic email validation
-        if (!/\S+@\S+\.\S+/.test(formData.senderEmail)) {
-          toast({
-            title: 'Invalid Email',
-            description: 'Please enter a valid email address.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        // The postcode decides whether we run a collection to this address, so a
-        // postcode outside our routes stops the booking here rather than after
-        // the customer has filled in four more steps.
-        if (!isIreland && pickupCoverage.status === 'not_covered') {
-          toast({
-            title: 'We don\'t collect from this postcode',
-            description: `Call us on ${business.company.ukPhone||''} or send a custom quote request and we'll find the nearest area we cover.`,
-            variant: 'destructive',
-          });
-          return false;
-        }
-        return true;
-      
-      case 2:
-        if (!formData.receiverName || !formData.receiverPhone || !formData.deliveryAddress || !formData.deliveryCity) {
-          toast({
-            title: 'Missing Information',
-            description: 'Please fill in all required receiver details.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        return true;
-      
-      case 3:
-        if (!formData.includeDrums && !formData.includeBoxes && !formData.includeTrunks) {
-          toast({
-            title: 'Select Items',
-            description: 'Please select at least one type of shipment.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        if (formData.includeBoxes && !formData.otherItems.some((item) => item.description.trim().length >= 3)) {
-          toast({
-            title: 'Describe your items',
-            description: 'List each item separately and describe it — what it is, its size or material, and its condition.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        /**
-         * Other items are a custom quote, and a custom quote needs an account.
-         *
-         * The team prices these line by line and the customer has to be able to
-         * see the price come back, accept it and book against it — all of which
-         * hang off a profile. A guest booking has no user_id, so the quote had
-         * nowhere to land and no way to reach the person who asked for it.
-         * Drums are unaffected: they are priced from the catalogue and a guest
-         * can still book them without an account.
-         */
-        if (formData.includeBoxes && !user) {
-          toast({
-            title: 'Sign in to quote your items',
-            description: 'Other items are priced individually by our team. Create an account or sign in so we can send you the price and you can book from it.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        // Every row, including a blank one. A row the customer added and left
-        // empty used to be dropped silently at submit, so they were never told
-        // the item they meant to list did not make it onto the booking.
-        if (formData.includeBoxes && formData.otherItems.some((item) => item.description.trim().length < 3)) {
-          toast({
-            title: 'Describe every item',
-            description: 'Each line needs a description of its own — what it is, its size or material, and its condition. Remove any row you do not need.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        if (formData.includeDrums && formData.drumQuantity < 1) {
-          toast({
-            title: 'Drum Quantity',
-            description: 'Please enter how many drums you want to ship.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        if (formData.includeDrums && formData.drumsDescription.trim().length < 3) {
-          toast({
-            title: 'Describe Your Drums',
-            description: 'Please describe your drums (color, markings) so the driver can identify them.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        if (formData.includeTrunks && formData.trunkQuantity < 1) {
-          toast({
-            title: 'Trunk Quantity',
-            description: 'Please enter how many trunks/storage boxes you want to ship.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        if (formData.includeTrunks && formData.trunksDescription.trim().length < 3) {
-          toast({
-            title: 'Describe Your Trunks',
-            description: 'Please describe your trunks/storage boxes so the driver can identify them.',
-            variant: 'destructive',
-          });
-          return false;
-        }
-        return true;
-      
-      default:
-        return true;
-    }
+    const issues = bookingStepIssues(step, formData, Boolean(user), pickupCoverage.status);
+    setValidatedStep(step);
+    setSubmissionMessage('');
+    if (issues.length) focusField(issues[0].fieldId);
+    return issues.length === 0;
   };
 
   const nextStep = () => {
     if (validateStep(currentStep)) {
-      setCurrentStep(prev => Math.min(prev + 1, 5));
+      setValidatedStep(null);
+      setCurrentStep(prev => Math.min(prev + 1, 6));
     }
   };
 
   const prevStep = () => {
+    setValidatedStep(null);
+    setSubmissionMessage('');
+    setPaymentConfirmed(false);
     setCurrentStep(prev => Math.max(prev - 1, 1));
   };
 
   const isIrelandBooking = formData.pickupCountry === 'Ireland' || formData.pickupCountry === 'Northern Ireland';
   const currencySymbol = isIrelandBooking ? '€' : '£';
+  const purchaseCountry = isIrelandBooking ? 'Ireland' : 'United Kingdom';
+  const metalDrumPurchase=drumPurchaseFee(purchaseCountry,'metal',business.fees) ?? 0;
+  const plasticDrumPurchase=drumPurchaseFee(purchaseCountry,'plastic',business.fees) ?? 0;
 
   const calculateBaseTotal = () => {
     let total = 0;
@@ -697,9 +618,9 @@ export const SimplifiedBookingForm = () => {
       total += formData.trunkQuantity * trunkPrice;
     }
 
-    // Add purchased drums cost (England only)
+    // Add purchased drums at the selected country price
     if (formData.purchaseDrums && formData.purchaseDrumType && formData.purchaseDrumQuantity > 0) {
-      const drumPurchasePrice = formData.purchaseDrumType === 'metal' ? 40 : 50;
+      const drumPurchasePrice = formData.purchaseDrumType === 'metal' ? metalDrumPurchase : plasticDrumPurchase;
       total += formData.purchaseDrumQuantity * drumPurchasePrice;
     }
 
@@ -723,7 +644,6 @@ export const SimplifiedBookingForm = () => {
     calculateBaseTotal(),
     formData.paymentMethod,
     isIrelandBooking ? '€' : '£',
-    policyFromConfig(business.fees),
   );
 
   const calculateFinalTotal = () => terms().total;
@@ -734,14 +654,13 @@ export const SimplifiedBookingForm = () => {
   };
 
   const handleSubmit = async () => {
+    if (loadingSchedule || isSubmitting || !paymentConfirmed) return;
     if (!agreedToTerms) {
-      toast({
-        title: 'Please review the legal information',
-        description: 'Read and accept the Terms and Conditions and acknowledge the Privacy Notice before submitting your booking request.',
-        variant: 'destructive',
-      });
+      setSubmissionMessage('Terms and privacy: tick the agreement below after reading the Terms and Conditions and Privacy Notice.');
+      focusField('legalAgreement');
       return;
     }
+    setSubmissionMessage('');
     setIsSubmitting(true);
     
     try {
@@ -794,7 +713,7 @@ export const SimplifiedBookingForm = () => {
       if (cleanedOtherItems.length) notes.push(`Other Items (agent quote): ${otherItemsSummary}`);
       if (formData.includeTrunks && formData.trunkQuantity > 0) notes.push(`${formData.trunkQuantity} x Trunk/Storage Box`);
       if (formData.purchaseDrums && formData.purchaseDrumType && formData.purchaseDrumQuantity > 0) {
-        notes.push(`Purchase ${formData.purchaseDrumQuantity} x ${formData.purchaseDrumType === 'metal' ? `Metal Drum (£${metalDrumPurchase})` : `Plastic Barrel (£${plasticDrumPurchase})`}`);
+        notes.push(`Purchase ${formData.purchaseDrumQuantity} x ${formData.purchaseDrumType === 'metal' ? `Metal Drum (${currencySymbol}${metalDrumPurchase})` : `Plastic Barrel (${currencySymbol}${plasticDrumPurchase})`}`);
       }
       
       // Prepare metadata for shipment
@@ -871,10 +790,11 @@ export const SimplifiedBookingForm = () => {
           purchasedDrums: formData.purchaseDrums ? {
             type: formData.purchaseDrumType,
             quantity: formData.purchaseDrumQuantity,
-            priceEach: formData.purchaseDrumType === 'metal' ? business.fees.metalDrumPurchase : business.fees.plasticDrumPurchase,
-            totalPrice: formData.purchaseDrumQuantity * (formData.purchaseDrumType === 'metal' ? 40 : 50)
+            priceEach: formData.purchaseDrumType === 'metal' ? metalDrumPurchase : plasticDrumPurchase,
+            totalPrice: formData.purchaseDrumQuantity * (formData.purchaseDrumType === 'metal' ? metalDrumPurchase : plasticDrumPurchase)
           } : null
         },
+        source: 'website_booking',
         pricing: {
           baseAmount: calculateBaseTotal(),
           finalAmount: finalAmount,
@@ -888,6 +808,7 @@ export const SimplifiedBookingForm = () => {
             depositRequired: t.isSplit,
             amountDueNow: t.dueNow,
             amountDueOnCollection: t.dueOnCollection,
+            amountDueWithin30Days: t.dueWithin30Days,
             paymentTermsSummary: t.summary,
           }; })(),
         },
@@ -962,7 +883,7 @@ export const SimplifiedBookingForm = () => {
         baseAmount: calculateBaseTotal(),
         finalAmount,
         transactionId,
-        usePaymentSchedule: formData.usePaymentSchedule,
+        usePaymentSchedule: false,
         paymentSchedule: schedulePayload,
       };
       const collectionInfo = {
@@ -1131,11 +1052,8 @@ export const SimplifiedBookingForm = () => {
       
     } catch (error: any) {
       console.error('Error submitting booking:', error);
-      toast({
-        title: 'Booking Failed',
-        description: 'Something went wrong. Please try again or call us for help.',
-        variant: 'destructive',
-      });
+      setSubmissionMessage('Booking not submitted: your details are still here. Check your internet connection and try Submit Booking Request again. If it still fails, contact us before submitting another request.');
+
     } finally {
       setIsSubmitting(false);
     }
@@ -1144,13 +1062,13 @@ export const SimplifiedBookingForm = () => {
   const renderProgressBar = () => (
     <div className="mb-8">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-sm font-medium text-gray-700">Step {currentStep} of 5</span>
-        <span className="text-sm text-gray-500">{Math.round((currentStep / 5) * 100)}% complete</span>
+        <span className="text-sm font-medium text-gray-700">Step {currentStep} of 6</span>
+        <span className="text-sm text-gray-500">{Math.round((currentStep / 6) * 100)}% complete</span>
       </div>
       <div className="w-full bg-gray-200 rounded-full h-2">
         <div 
           className="bg-zim-green h-2 rounded-full transition-all duration-300"
-          style={{ width: `${(currentStep / 5) * 100}%` }}
+          style={{ width: `${(currentStep / 6) * 100}%` }}
         />
       </div>
     </div>
@@ -1170,43 +1088,47 @@ export const SimplifiedBookingForm = () => {
           <div>
             <Label htmlFor="firstName">First Name</Label>
             <Input
-              id="firstName"
+              id="firstName" {...fieldProps("firstName")}
               placeholder="John"
               value={formData.senderFirstName}
               onChange={(e) => updateField('senderFirstName', e.target.value)}
             />
+            {fieldError("firstName")}
           </div>
           <div>
             <Label htmlFor="lastName">Last Name</Label>
             <Input
-              id="lastName"
+              id="lastName" {...fieldProps("lastName")}
               placeholder="Smith"
               value={formData.senderLastName}
               onChange={(e) => updateField('senderLastName', e.target.value)}
             />
+            {fieldError("lastName")}
           </div>
         </div>
 
         <div>
           <Label htmlFor="email">Email Address</Label>
           <Input
-            id="email"
+            id="email" {...fieldProps("email")}
             type="email"
             placeholder="john@example.com"
             value={formData.senderEmail}
             onChange={(e) => updateField('senderEmail', e.target.value)}
           />
+          {fieldError("email")}
         </div>
 
         <div>
           <Label htmlFor="phone">Phone Number</Label>
           <Input
-            id="phone"
+            id="phone" {...fieldProps("phone")}
             type="tel"
             placeholder="07123 456789"
             value={formData.senderPhone}
             onChange={(e) => updateField('senderPhone', e.target.value)}
           />
+          {fieldError("phone")}
         </div>
 
         {!showSecondPhone && (
@@ -1260,7 +1182,9 @@ export const SimplifiedBookingForm = () => {
         </div>
 
         <AddressSearchField
+          country={formData.pickupCountry}
           id="address"
+          validationMessage={fieldMessage("address")}
           label="Pickup Address"
           value={formData.pickupAddress}
           onChange={(line1) => updateField('pickupAddress', line1)}
@@ -1276,7 +1200,7 @@ export const SimplifiedBookingForm = () => {
             setFormData((prev) => ({
               ...prev,
               pickupCity: suggestion.town || prev.pickupCity,
-              pickupPostcode: suggestion.postcode && !isIrelandPickup ? suggestion.postcode : prev.pickupPostcode,
+              pickupPostcode: suggestion.postcode || prev.pickupPostcode,
             }));
             if (suggestion.town) setCityAutoFilled(true);
           }}
@@ -1287,34 +1211,27 @@ export const SimplifiedBookingForm = () => {
           <div>
             <Label htmlFor="irelandCity">City</Label>
             <Input
-              id="irelandCity"
+              id="irelandCity" {...fieldProps("irelandCity")}
               list="ireland-cities-list"
               placeholder="Start typing your city..."
               value={formData.pickupCity}
               onChange={(e) => {
                 const value = e.target.value;
                 updateField('pickupCity', value);
-                // Set a placeholder postcode for Ireland
-                updateField('pickupPostcode', 'N/A');
-                // Try to detect route from city
-                const route = getIrelandRouteForCity(value);
-                if (route) {
-                  setCollectionRoute(route);
-                  fetchCollectionSchedule(value);
-                } else {
-                  setCollectionRoute(null);
-                  setCollectionOffer(EMPTY_OFFER);
-                  setChosenDateId(null);
-                }
+
               }}
             />
+            {fieldError("irelandCity")}
             <datalist id="ireland-cities-list">
               {irelandCities.map((item) => (
                 <option key={item.city} value={item.city} />
               ))}
             </datalist>
+            <Label htmlFor="postcode" className="block mt-3">Postal code / Eircode (optional)</Label>
+            <Input id="postcode" value={formData.pickupPostcode} placeholder="D01 F2P8 or BT1 1AA"
+              onChange={(e) => updateField('pickupPostcode', e.target.value)} />
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              Type your city name - we'll show matching options
+              Your city or town determines the Ireland collection route. Your address tells the driver where to collect.
             </p>
           </div>
         ) : (
@@ -1322,7 +1239,7 @@ export const SimplifiedBookingForm = () => {
             <div>
               <Label htmlFor="city">City</Label>
               <Input
-                id="city"
+                id="city" {...fieldProps("city")}
                 placeholder="London"
                 value={formData.pickupCity}
                 onChange={(e) => {
@@ -1332,9 +1249,11 @@ export const SimplifiedBookingForm = () => {
                   updateField('pickupCity', e.target.value);
                 }}
               />
+              {fieldError("city")}
             </div>
             <PostcodeField
               id="postcode"
+              validationMessage={fieldMessage("postcode")}
               label="Postal Code"
               value={formData.pickupPostcode}
               onChange={(postcode) => updateField('pickupPostcode', postcode)}
@@ -1360,6 +1279,9 @@ export const SimplifiedBookingForm = () => {
         )}
 
         {/* Collection Schedule Info */}
+        {!loadingSchedule && !collectionRoute && (/ireland/i.test(formData.pickupCountry) ? formData.pickupCity.trim() : formData.pickupPostcode.trim()) && (
+          <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Collection route needs confirmation. No route is mapped to this {/ireland/i.test(formData.pickupCountry) ? 'city or town' : 'postal code'}; our team will confirm your collection.</p>
+        )}
         {collectionRoute && (
           <div className="bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 border-2 border-emerald-200 dark:border-emerald-800 rounded-lg p-4">
             <div className="flex items-start gap-3">
@@ -1457,22 +1379,24 @@ export const SimplifiedBookingForm = () => {
         <div>
           <Label htmlFor="receiverName">Full Name</Label>
           <Input
-            id="receiverName"
+            id="receiverName" {...fieldProps("receiverName")}
             placeholder="Jane Doe"
             value={formData.receiverName}
             onChange={(e) => updateField('receiverName', e.target.value)}
           />
+          {fieldError("receiverName")}
         </div>
 
         <div>
           <Label htmlFor="receiverPhone">Phone Number</Label>
           <Input
-            id="receiverPhone"
+            id="receiverPhone" {...fieldProps("receiverPhone")}
             type="tel"
             placeholder="+263 123 456789"
             value={formData.receiverPhone}
             onChange={(e) => updateField('receiverPhone', e.target.value)}
           />
+          {fieldError("receiverPhone")}
         </div>
 
         {!showReceiverSecondPhone && (
@@ -1502,21 +1426,23 @@ export const SimplifiedBookingForm = () => {
         <div>
           <Label htmlFor="deliveryAddress">Delivery Address</Label>
           <Input
-            id="deliveryAddress"
+            id="deliveryAddress" {...fieldProps("deliveryAddress")}
             placeholder="456 High Street"
             value={formData.deliveryAddress}
             onChange={(e) => updateField('deliveryAddress', e.target.value)}
           />
+          {fieldError("deliveryAddress")}
         </div>
 
         <div>
           <Label htmlFor="deliveryCity">City</Label>
           <Input
-            id="deliveryCity"
+            id="deliveryCity" {...fieldProps("deliveryCity")}
             placeholder="Harare, Bulawayo, etc."
             value={formData.deliveryCity}
             onChange={(e) => updateField('deliveryCity', e.target.value)}
           />
+          {fieldError("deliveryCity")}
           <p className="text-xs text-gray-500 mt-1">
             We deliver to main towns and major cities only
           </p>
@@ -1710,9 +1636,97 @@ export const SimplifiedBookingForm = () => {
             <Package className="h-5 w-5 text-zim-yellow" />
             What are you shipping?
           </CardTitle>
-          <CardDescription>Select all that apply</CardDescription>
+          <CardDescription id="shipmentItems" tabIndex={-1} {...fieldProps("shipmentItems")}>Select all that apply</CardDescription>
+          {fieldError("shipmentItems")}
         </CardHeader>
         <CardContent className="space-y-6">
+          {/* Purchase Drums Option - England Only */}
+          {(
+            <div className={`border-2 rounded-lg p-5 transition-all ${formData.purchaseDrums ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 dark:border-blue-600' : 'border-gray-200 hover:border-blue-400 dark:border-gray-700 dark:hover:border-blue-600'}`}>
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.purchaseDrums}
+                  onChange={(e) => {
+                    updateField('purchaseDrums', e.target.checked);
+                    if (!e.target.checked) {
+                      updateField('purchaseDrumType', null);
+                      updateField('purchaseDrumQuantity', 0);
+                    }
+                  }}
+                  className="mt-1 h-4 w-4"
+                />
+                <div className="flex-1">
+                  <div className="font-semibold text-lg">Buy drums from us</div>
+                  <div className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+                    We can supply drums for you at collection
+                  </div>
+
+                  {formData.purchaseDrums && (
+                    <div className="mt-4 space-y-4">
+                      <div>
+                        <Label className="text-base mb-3 block">Select drum type:</Label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {/* Metal Drum Option */}
+                          <label className={`flex items-center gap-3 p-4 rounded-lg border-2 cursor-pointer transition-all ${formData.purchaseDrumType === 'metal' ? 'border-blue-500 bg-blue-100 dark:bg-blue-900/40' : 'border-gray-200 dark:border-gray-700 hover:border-blue-300'}`}>
+                            <input
+                              type="radio"
+                              name="drumType"
+                              value="metal"
+                              checked={formData.purchaseDrumType === 'metal'}
+                              onChange={() => updateField('purchaseDrumType', 'metal')}
+                              className="h-4 w-4"
+                            />
+                            <div>
+                              <div className="font-medium">Metal Drum</div>
+                              <div className="text-lg font-bold text-blue-600 dark:text-blue-400">{currencySymbol}{metalDrumPurchase} each</div>
+                            </div>
+                          </label>
+
+                          {/* Plastic Barrel Option */}
+                          <label className={`flex items-center gap-3 p-4 rounded-lg border-2 cursor-pointer transition-all ${formData.purchaseDrumType === 'plastic' ? 'border-blue-500 bg-blue-100 dark:bg-blue-900/40' : 'border-gray-200 dark:border-gray-700 hover:border-blue-300'}`}>
+                            <input
+                              type="radio"
+                              name="drumType"
+                              value="plastic"
+                              checked={formData.purchaseDrumType === 'plastic'}
+                              onChange={() => updateField('purchaseDrumType', 'plastic')}
+                              className="h-4 w-4"
+                            />
+                            <div>
+                              <div className="font-medium">Plastic Barrel</div>
+                              <div className="text-lg font-bold text-blue-600 dark:text-blue-400">{currencySymbol}{plasticDrumPurchase} each</div>
+                            </div>
+                          </label>
+                        </div>
+                      </div>
+
+                      {formData.purchaseDrumType && (
+                        <div>
+                          <Label htmlFor="purchaseQty" className="text-base">How many drums to purchase?</Label>
+                          <Input
+                            id="purchaseQty"
+                            type="number"
+                            min="1"
+                            placeholder="1"
+                            value={formData.purchaseDrumQuantity || ''}
+                            onChange={(e) => updateField('purchaseDrumQuantity', parseInt(e.target.value) || 0)}
+                            className="max-w-xs mt-2"
+                          />
+                          {formData.purchaseDrumQuantity > 0 && (
+                            <p className="text-sm text-blue-600 dark:text-blue-400 font-medium mt-2">
+                              Total: {currencySymbol}{formData.purchaseDrumQuantity * (formData.purchaseDrumType === 'metal' ? metalDrumPurchase : plasticDrumPurchase)}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </label>
+            </div>
+          )}
+
           {/* Drums Option */}
           <div className={`border-2 rounded-lg p-5 transition-all ${formData.includeDrums ? 'border-zim-green bg-green-50 dark:bg-green-900/20 dark:border-green-600' : 'border-gray-200 hover:border-zim-green dark:border-gray-700 dark:hover:border-green-600'}`}>
             <label className="flex items-start gap-3 cursor-pointer">
@@ -1723,7 +1737,7 @@ export const SimplifiedBookingForm = () => {
                 className="mt-1 h-4 w-4"
               />
               <div className="flex-1">
-                <div className="font-semibold text-lg">Drums (200-220 L)</div>
+                <div className="font-semibold text-lg">Drum shipping (200-220 L)</div>
                 {/* Show country-specific pricing */}
                 {isIrelandBooking ? (
                   <div className="text-sm text-gray-600 dark:text-gray-400 mt-1 space-y-1">
@@ -1740,7 +1754,7 @@ export const SimplifiedBookingForm = () => {
                     <div>
                       <Label htmlFor="drumQty" className="text-base">How many drums?</Label>
                       <Input
-                        id="drumQty"
+                        id="drumQty" {...fieldProps("drumQty")}
                         type="number"
                         min="1"
                         placeholder="1"
@@ -1748,6 +1762,7 @@ export const SimplifiedBookingForm = () => {
                         onChange={(e) => updateField('drumQuantity', parseInt(e.target.value) || 0)}
                         className="max-w-xs mt-2"
                       />
+                      {fieldError("drumQty")}
                       {formData.drumQuantity > 0 && (
                         <p className="text-sm text-zim-green font-medium mt-2">
                           {currencySymbol}{drumPrice} per drum
@@ -1760,7 +1775,7 @@ export const SimplifiedBookingForm = () => {
                         Describe your {formData.drumQuantity === 1 ? 'drum' : 'drums'}
                       </Label>
                       <textarea
-                        id="drumsDesc"
+                        id="drumsDesc" {...fieldProps("drumsDesc")}
                         placeholder={formData.drumQuantity > 1
                           ? 'e.g. 3 blue plastic drums with red lids'
                           : 'e.g. blue plastic drum with red lid'}
@@ -1768,6 +1783,7 @@ export const SimplifiedBookingForm = () => {
                         onChange={(e) => updateField('drumsDescription', e.target.value)}
                         className="w-full mt-2 p-3 border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white rounded-md focus:ring-2 focus:ring-zim-green focus:border-transparent min-h-[70px]"
                       />
+                      {fieldError("drumsDesc")}
                       <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                         Color, markings, anything that helps the driver spot {formData.drumQuantity === 1 ? 'it' : 'them'}.
                       </p>
@@ -1808,7 +1824,7 @@ export const SimplifiedBookingForm = () => {
                       <div>
                         <Label htmlFor="trunkQty" className="text-base">How many trunks/storage boxes?</Label>
                         <Input
-                          id="trunkQty"
+                          id="trunkQty" {...fieldProps("trunkQty")}
                           type="number"
                           min="1"
                           placeholder="1"
@@ -1816,6 +1832,7 @@ export const SimplifiedBookingForm = () => {
                           onChange={(e) => updateField('trunkQuantity', parseInt(e.target.value) || 0)}
                           className="max-w-xs mt-2"
                         />
+                        {fieldError("trunkQty")}
                         {formData.trunkQuantity > 0 && (
                           <p className="text-sm text-purple-600 font-medium mt-2">
                             €{trunkPrice} per trunk
@@ -1828,7 +1845,7 @@ export const SimplifiedBookingForm = () => {
                           Describe your {formData.trunkQuantity === 1 ? 'trunk' : 'trunks'}
                         </Label>
                         <textarea
-                          id="trunksDesc"
+                          id="trunksDesc" {...fieldProps("trunksDesc")}
                           placeholder={formData.trunkQuantity > 1
                             ? 'e.g. 2 large black storage trunks'
                             : 'e.g. medium grey storage box'}
@@ -1836,6 +1853,7 @@ export const SimplifiedBookingForm = () => {
                           onChange={(e) => updateField('trunksDescription', e.target.value)}
                           className="w-full mt-2 p-3 border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white rounded-md focus:ring-2 focus:ring-purple-500 focus:border-transparent min-h-[70px]"
                         />
+                        {fieldError("trunksDesc")}
                         <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                           Color, size, markings — anything that helps the driver spot {formData.trunkQuantity === 1 ? 'it' : 'them'}.
                         </p>
@@ -1847,111 +1865,26 @@ export const SimplifiedBookingForm = () => {
             </div>
           )}
 
-          {/* Purchase Drums Option - England Only */}
-          {formData.pickupCountry === 'England' && (
-            <div className={`border-2 rounded-lg p-5 transition-all ${formData.purchaseDrums ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 dark:border-blue-600' : 'border-gray-200 hover:border-blue-400 dark:border-gray-700 dark:hover:border-blue-600'}`}>
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formData.purchaseDrums}
-                  onChange={(e) => {
-                    updateField('purchaseDrums', e.target.checked);
-                    if (!e.target.checked) {
-                      updateField('purchaseDrumType', null);
-                      updateField('purchaseDrumQuantity', 0);
-                    }
-                  }}
-                  className="mt-1 h-4 w-4"
-                />
-                <div className="flex-1">
-                  <div className="font-semibold text-lg">Need to Purchase Drums?</div>
-                  <div className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                    We can supply drums for you at collection
-                  </div>
-
-                  {formData.purchaseDrums && (
-                    <div className="mt-4 space-y-4">
-                      <div>
-                        <Label className="text-base mb-3 block">Select drum type:</Label>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          {/* Metal Drum Option */}
-                          <label className={`flex items-center gap-3 p-4 rounded-lg border-2 cursor-pointer transition-all ${formData.purchaseDrumType === 'metal' ? 'border-blue-500 bg-blue-100 dark:bg-blue-900/40' : 'border-gray-200 dark:border-gray-700 hover:border-blue-300'}`}>
-                            <input
-                              type="radio"
-                              name="drumType"
-                              value="metal"
-                              checked={formData.purchaseDrumType === 'metal'}
-                              onChange={() => updateField('purchaseDrumType', 'metal')}
-                              className="h-4 w-4"
-                            />
-                            <div>
-                              <div className="font-medium">Metal Drum</div>
-                              <div className="text-lg font-bold text-blue-600 dark:text-blue-400">£{metalDrumPurchase} each</div>
-                            </div>
-                          </label>
-
-                          {/* Plastic Barrel Option */}
-                          <label className={`flex items-center gap-3 p-4 rounded-lg border-2 cursor-pointer transition-all ${formData.purchaseDrumType === 'plastic' ? 'border-blue-500 bg-blue-100 dark:bg-blue-900/40' : 'border-gray-200 dark:border-gray-700 hover:border-blue-300'}`}>
-                            <input
-                              type="radio"
-                              name="drumType"
-                              value="plastic"
-                              checked={formData.purchaseDrumType === 'plastic'}
-                              onChange={() => updateField('purchaseDrumType', 'plastic')}
-                              className="h-4 w-4"
-                            />
-                            <div>
-                              <div className="font-medium">Plastic Barrel</div>
-                              <div className="text-lg font-bold text-blue-600 dark:text-blue-400">£{plasticDrumPurchase} each</div>
-                            </div>
-                          </label>
-                        </div>
-                      </div>
-
-                      {formData.purchaseDrumType && (
-                        <div>
-                          <Label htmlFor="purchaseQty" className="text-base">How many drums to purchase?</Label>
-                          <Input
-                            id="purchaseQty"
-                            type="number"
-                            min="1"
-                            placeholder="1"
-                            value={formData.purchaseDrumQuantity || ''}
-                            onChange={(e) => updateField('purchaseDrumQuantity', parseInt(e.target.value) || 0)}
-                            className="max-w-xs mt-2"
-                          />
-                          {formData.purchaseDrumQuantity > 0 && (
-                            <p className="text-sm text-blue-600 dark:text-blue-400 font-medium mt-2">
-                              Total: £{formData.purchaseDrumQuantity * (formData.purchaseDrumType === 'metal' ? 40 : 50)}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </label>
-            </div>
-          )}
 
           {/* Other Items - Custom Quote (agent-quoted) */}
           <div className={`border-2 rounded-lg p-5 transition-all ${formData.includeBoxes ? 'border-zim-yellow bg-yellow-50 dark:bg-yellow-900/20 dark:border-yellow-600' : 'border-gray-200 hover:border-zim-yellow dark:border-gray-700 dark:hover:border-yellow-600'}`}>
-            <label className="flex items-start gap-3 cursor-pointer">
+            <div className="flex items-start gap-3">
               <input
+                id="includeOtherItems"
                 type="checkbox"
                 checked={formData.includeBoxes}
                 onChange={(e) => updateField('includeBoxes', e.target.checked)}
                 className="mt-1 h-4 w-4"
               />
               <div className="flex-1">
-                <div className="font-semibold text-lg">Other Items</div>
+                <label htmlFor="includeOtherItems" className="cursor-pointer font-semibold text-lg">Other Items</label>
                 <div className="text-sm text-gray-600 dark:text-gray-400 mt-1">
                   Shipping something else? Tell us what you're sending and our agent will contact you with a personalised quote.
                 </div>
 
                 {formData.includeBoxes && !user && (
-                  <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-900/20"
-                       onClick={(e) => e.preventDefault()}>
+                  <div id="otherItemsAccount" tabIndex={-1} {...fieldProps("otherItemsAccount")} className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-900/20">
+                    {fieldError("otherItemsAccount")}
                     <div className="flex items-start gap-2">
                       <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
                       <div>
@@ -1974,7 +1907,7 @@ export const SimplifiedBookingForm = () => {
                 )}
 
                 {formData.includeBoxes && user && (
-                  <div className="mt-4" onClick={(e) => e.preventDefault()}>
+                  <div className="mt-4">
                     <Label className="text-base">What are you shipping?</Label>
                     <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
                       One line per item. We price them individually, and that breakdown becomes the
@@ -1982,10 +1915,13 @@ export const SimplifiedBookingForm = () => {
                     </p>
                     <div className="mt-3 space-y-3">
                       {formData.otherItems.map((item, index) => (
-                        <div key={index} className="flex items-start gap-2">
+                        <div key={index}>
+                        <div className="flex items-start gap-2">
                           <input
                             type="number"
                             min={1}
+                            id={`otherItemQuantity-${index}`}
+                            {...fieldProps(`otherItemQuantity-${index}`)}
                             aria-label={`Quantity for item ${index + 1}`}
                             value={item.quantity}
                             onChange={(e) => updateField('otherItems', formData.otherItems.map((row, i) =>
@@ -1993,6 +1929,8 @@ export const SimplifiedBookingForm = () => {
                             className="w-16 shrink-0 p-3 border border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:text-white rounded-md focus:ring-2 focus:ring-zim-yellow focus:border-transparent"
                           />
                           <textarea
+                            id={`otherItemDescription-${index}`}
+                            {...fieldProps(`otherItemDescription-${index}`)}
                             aria-label={`Description for item ${index + 1}`}
                             placeholder={`Item ${index + 1} — what it is, size or material, contents and condition`}
                             value={item.description}
@@ -2010,6 +1948,9 @@ export const SimplifiedBookingForm = () => {
                               <Trash2 className="h-4 w-4" />
                             </button>
                           )}
+                        </div>
+                        {fieldError(`otherItemQuantity-${index}`)}
+                        {fieldError(`otherItemDescription-${index}`)}
                         </div>
                       ))}
                     </div>
@@ -2029,7 +1970,7 @@ export const SimplifiedBookingForm = () => {
                   </div>
                 )}
               </div>
-            </label>
+            </div>
           </div>
 
           {/* Metal Coded Seal - applies to the whole shipment */}
@@ -2226,9 +2167,9 @@ export const SimplifiedBookingForm = () => {
                   <div className="flex justify-between text-gray-700 dark:text-gray-300 border-t pt-2">
                     <span>
                       {formData.purchaseDrumQuantity} x {formData.purchaseDrumType === 'metal' ? 'Metal Drum' : 'Plastic Barrel'}
-                      {' '}(£{formData.purchaseDrumType === 'metal' ? '40' : '50'} each)
+                      {' '}({currencySymbol}{formData.purchaseDrumType === 'metal' ? metalDrumPurchase : plasticDrumPurchase} each)
                     </span>
-                    <span>+£{formData.purchaseDrumQuantity * (formData.purchaseDrumType === 'metal' ? 40 : 50)}</span>
+                    <span>+{currencySymbol}{formData.purchaseDrumQuantity * (formData.purchaseDrumType === 'metal' ? metalDrumPurchase : plasticDrumPurchase)}</span>
                   </div>
                 )}
 
@@ -2314,9 +2255,8 @@ export const SimplifiedBookingForm = () => {
     </Card>
   );
 
-  const renderStep5 = () => {
+  const renderPaymentStep = () => {
     const baseTotal = calculateBaseTotal();
-    const premiumTotal = baseTotal * (1 + business.fees.payOnArrivalPremiumPercent / 100);
     const cs = currencySymbol; // shorthand for currency symbol
 
     return (
@@ -2331,10 +2271,10 @@ export const SimplifiedBookingForm = () => {
         <CardContent>
           <RadioGroup 
             value={formData.paymentMethod} 
-            onValueChange={(value) => updateField('paymentMethod', value as 'standard' | 'cashOnCollection' | 'payOnArrival')}
+            onValueChange={(value) => { setPaymentConfirmed(false); updateField('paymentMethod', value as 'standard' | 'cashOnCollection'); }}
             className="space-y-4"
           >
-            {/* Standard Payment */}
+            {/* Bank Transfer */}
             <div className={`border-2 rounded-lg p-4 transition-all ${formData.paymentMethod === 'standard' ? 'border-zim-green bg-green-50 dark:bg-green-900/20 dark:border-green-600' : 'border-gray-200 hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600'}`}>
               <label htmlFor="standard" className="flex items-start gap-3 cursor-pointer">
                 <RadioGroupItem value="standard" id="standard" className="mt-1" />
@@ -2342,45 +2282,14 @@ export const SimplifiedBookingForm = () => {
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-semibold text-lg flex items-center gap-2">
                       <CreditCard className="h-5 w-5" />
-                      Standard Payment
+                      Bank Transfer
                     </span>
                     <span className="text-xl font-bold text-zim-green">{cs}{baseTotal.toFixed(2)}</span>
                   </div>
-                  <p className="text-sm text-gray-600 dark:text-gray-400">Pay by card or schedule payments within 30 days</p>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">Pay by bank transfer.</p>
                 </div>
               </label>
               
-              {/* Payment Schedule Option - Only show when standard is selected */}
-              {formData.paymentMethod === 'standard' && (
-                <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-                  <div className="flex items-center gap-2 mb-3">
-                    <input
-                      type="checkbox"
-                      id="usePaymentSchedule"
-                      checked={formData.usePaymentSchedule}
-                      onChange={(e) => {
-                        updateField('usePaymentSchedule', e.target.checked);
-                        if (!e.target.checked) {
-                          updateField('paymentSchedule', []);
-                        }
-                      }}
-                      className="h-4 w-4 rounded border-gray-300 text-zim-green focus:ring-zim-green"
-                    />
-                    <label htmlFor="usePaymentSchedule" className="text-sm font-medium cursor-pointer">
-                      I want to schedule split payments (within 30 days)
-                    </label>
-                  </div>
-                  
-                  {formData.usePaymentSchedule && (
-                    <PaymentScheduleBuilder
-                      totalAmount={baseTotal}
-                      schedule={formData.paymentSchedule}
-                      onScheduleChange={(schedule) => updateField('paymentSchedule', schedule)}
-                      currencySymbol={cs}
-                    />
-                  )}
-                </div>
-              )}
             </div>
 
             {/* Cash on Collection */}
@@ -2400,30 +2309,6 @@ export const SimplifiedBookingForm = () => {
               </label>
             </div>
 
-            {/* Pay on Arrival */}
-            <div className={`border-2 rounded-lg p-4 transition-all ${formData.paymentMethod === 'payOnArrival' ? 'border-zim-green bg-green-50 dark:bg-green-900/20 dark:border-green-600' : 'border-gray-200 hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600'}`}>
-              <label htmlFor="payOnArrival" className="flex items-start gap-3 cursor-pointer">
-                <RadioGroupItem value="payOnArrival" id="payOnArrival" className="mt-1" />
-                <div className="flex-1">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-semibold text-lg flex items-center gap-2">
-                      <CalendarClock className="h-5 w-5" />
-                      Pay on Arrival
-                    </span>
-                    <div className="text-right">
-                      <span className="text-sm text-gray-500 dark:text-gray-400 line-through mr-2">{cs}{baseTotal.toFixed(2)}</span>
-                      <span className="text-xl font-bold text-orange-600 dark:text-orange-400">{cs}{premiumTotal.toFixed(2)}</span>
-                    </div>
-                  </div>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">Pay when your shipment reaches Zimbabwe</p>
-                  
-                  <div className="flex items-start rounded-md bg-orange-100 dark:bg-orange-900/30 p-3 text-sm mt-2">
-                    <AlertCircle className="mr-2 h-5 w-5 text-orange-600 dark:text-orange-400 flex-shrink-0" />
-                    <span className="text-orange-700 dark:text-orange-400">This option adds a {business.fees.payOnArrivalPremiumPercent}% premium (+{cs}{(premiumTotal - baseTotal).toFixed(2)}) to the total cost.</span>
-                  </div>
-                </div>
-              </label>
-            </div>
           </RadioGroup>
 
           {/* Payment Summary */}
@@ -2436,37 +2321,25 @@ export const SimplifiedBookingForm = () => {
 
 
 
-              {formData.paymentMethod === 'payOnArrival' && (
-                <div className="flex justify-between text-orange-600 dark:text-orange-400 font-medium">
-                  <span>Payment Premium ({business.fees.payOnArrivalPremiumPercent}%):</span>
-                  <span>+{cs}{(premiumTotal - baseTotal).toFixed(2)}</span>
-                </div>
-              )}
-
               <div className="flex justify-between text-xl font-bold border-t pt-2">
                 <span>Total to Pay:</span>
                 <span className="text-zim-green">{cs}{calculateFinalTotal().toFixed(2)}</span>
               </div>
 
-              {/* Above the threshold the standard method is paid half now and
-                  half at the door. Shown here rather than sprung on the
-                  customer at the payment step. */}
-              {terms().isSplit && (
+
                 <div className="rounded-md border border-zim-green/30 bg-zim-green/5 p-3 space-y-1">
                   <div className="flex justify-between font-semibold">
-                    <span>Pay now ({business.fees.depositPercent ?? 50}% deposit):</span>
-                    <span className="text-zim-green">{cs}{terms().dueNow.toFixed(2)}</span>
+                    <span>On collection ({terms().isSplit ? 50 : 100}%):</span>
+                    <span className="text-zim-green">{cs}{terms().dueOnCollection.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Balance on collection:</span>
-                    <span>{cs}{terms().dueOnCollection.toFixed(2)}</span>
+                    <span>Balance within 30 days:</span>
+                    <span>{cs}{terms().dueWithin30Days.toFixed(2)}</span>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Bookings of {cs}{(business.fees.depositThreshold ?? 1000).toFixed(0)} or more are paid half
-                    upfront, with the balance collected when we pick the goods up.
+                    {terms().summary}
                   </p>
                 </div>
-              )}
             </div>
           </div>
         </CardContent>
@@ -2509,6 +2382,7 @@ export const SimplifiedBookingForm = () => {
           setBookingComplete(false);
           setReceiptData(null);
           setCurrentStep(1);
+          setPaymentConfirmed(false);
           setAgreedToTerms(false);
           setFormData({
             senderFirstName: '',
@@ -2556,8 +2430,11 @@ export const SimplifiedBookingForm = () => {
     );
   }
 
+  if(entryLoading)return <div className="py-12 text-center" role="status">Loading your booking details…</div>;
+  if(!countryChosen)return <section className="max-w-xl mx-auto rounded-xl border bg-card p-6 space-y-5"><h2 className="text-2xl font-semibold">Where are we collecting from?</h2><p className="text-muted-foreground">Choose your collection country to start your shipment to Zimbabwe.</p><div className="grid gap-3 sm:grid-cols-2">{[{value:'England',label:'United Kingdom',note:'Prices in pounds (£) · Routes by postcode'},{value:'Ireland',label:'Ireland',note:'Prices in euros (€) · Routes by city'}].map(c=><button key={c.value} type="button" aria-label={`Start booking from ${c.label}`} className="rounded-lg border p-5 text-left hover:border-emerald-600 focus-visible:ring-2 focus-visible:ring-emerald-600" onClick={()=>{updateField('pickupCountry',c.value);setCountryChosen(true);setChosenDateId(null);}}><strong className="block">{c.label}</strong><span className="text-sm text-muted-foreground">{c.note}</span></button>)}</div></section>;
   return (
-    <div className="max-w-2xl mx-auto">
+    <div className="max-w-2xl mx-auto [&_[aria-invalid=true]]:border-amber-500 [&_[aria-invalid=true]]:ring-amber-200">
+      {user && <SavedShipmentDetails details={templateFromWeb(formData)} onSelect={saved=>{setFormData(f=>({...f,...webFromTemplate(saved),paymentMethod:/cash/i.test(saved.paymentMethod)?'cashOnCollection':'standard'}));setChosenDateId(null);setAgreedToTerms(false);setPaymentConfirmed(false);setValidatedStep(null);setSubmissionMessage('');setCurrentStep(1);}} />}
       {/* Account state. Booking never requires an account, but the customer has
           to know whether this shipment will land on their dashboard. */}
       {user ? (
@@ -2580,17 +2457,31 @@ export const SimplifiedBookingForm = () => {
       )}
 
       {renderProgressBar()}
+      <BookingNotice message={stepIssues.length ? `Please check ${stepIssues.length === 1 ? 'the highlighted detail' : `the ${stepIssues.length} highlighted details`} below. Each message explains what to change.` : undefined} />
 
       <div className="mb-6">
         {currentStep === 1 && renderStep1()}
         {currentStep === 2 && renderStep2()}
         {currentStep === 3 && renderStep3()}
         {currentStep === 4 && renderStep4()}
-        {currentStep === 5 && renderStep5()}
+        {currentStep === 5 && (
+          <Card>
+            <CardHeader><CardTitle>Payment terms</CardTitle></CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <p>{collectionPaymentPolicy(currencySymbol)}</p>
+              <p>{VERIFY_PAYMENT_DETAILS}</p>
+            </CardContent>
+          </Card>
+        )}
+        {currentStep === 6 && renderPaymentStep()}
       </div>
 
-      {currentStep === 5 && (
+      {currentStep === 6 && (
         <div className="mb-5 rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800">
+          <label className="mb-4 flex cursor-pointer items-start gap-3 text-sm">
+            <input type="checkbox" checked={paymentConfirmed} onChange={event => setPaymentConfirmed(event.target.checked)} />
+            <span>I will confirm the payment details with Accounts before each payment.</span>
+          </label>
           <label htmlFor="legalAgreement" className="flex cursor-pointer items-start gap-3 text-sm">
             <input
               id="legalAgreement"
@@ -2608,6 +2499,8 @@ export const SimplifiedBookingForm = () => {
         </div>
       )}
 
+      <BookingNotice message={submissionMessage} />
+
       {/* Navigation Buttons */}
       <div className="flex justify-between gap-4">
         {currentStep > 1 && (
@@ -2622,7 +2515,7 @@ export const SimplifiedBookingForm = () => {
           </Button>
         )}
 
-        {currentStep < 5 ? (
+        {currentStep < 6 ? (
           <Button
             type="button"
             onClick={nextStep}
@@ -2635,7 +2528,7 @@ export const SimplifiedBookingForm = () => {
           <Button
             type="button"
             onClick={handleSubmit}
-            disabled={isSubmitting || !agreedToTerms}
+            disabled={isSubmitting || loadingSchedule || !agreedToTerms || !paymentConfirmed}
             className="ml-auto bg-zim-green hover:bg-zim-green/90"
           >
             {isSubmitting ? 'Submitting...' : 'Submit Booking Request'}

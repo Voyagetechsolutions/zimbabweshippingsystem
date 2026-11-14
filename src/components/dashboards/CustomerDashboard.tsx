@@ -1,3 +1,4 @@
+import {recordedInvoicePayments} from '@/utils/customerPayments';
 
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -17,6 +18,7 @@ import html2pdf from 'html2pdf.js';
 import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
 import { PaymentProofUpload } from './PaymentProofUpload';
 import { EditBookingDialog } from './EditBookingDialog';
+import CollectionWindowDialog from './CollectionWindowDialog';
 
 import { 
   PackageCheck, 
@@ -53,6 +55,7 @@ const CustomerDashboard: React.FC = () => {
   // Which booking the customer is correcting, if any. The app has let them do
   // this all along; the website sent them to WhatsApp instead.
   const [editingShipmentId, setEditingShipmentId] = useState<string | null>(null);
+  const [timeShipmentId, setTimeShipmentId] = useState<string | null>(null);
   const { user } = useAuth();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('shipments');
@@ -178,7 +181,7 @@ const CustomerDashboard: React.FC = () => {
     const rows = (shipments || [])
       .map((shipment) => {
         const invoice = (shipment.metadata as any)?.invoice;
-        if (!invoice || invoice.deletedAt || !Array.isArray(invoice.items) || invoice.items.length === 0) return null;
+        if (!invoice || !invoice.invoiceNumber || invoice.deletedAt || !Array.isArray(invoice.items) || invoice.items.length === 0) return null;
         const { total, balance } = getInvoicePaymentSummary(invoice);
         // `settled` is not just balance <= 0: legacy invoices carry a `paid`
         // flag with no itemised payments, and must not read as outstanding.
@@ -307,9 +310,9 @@ const CustomerDashboard: React.FC = () => {
     const options = {
       margin: 10,
       filename: `receipt-${getReceiptNumber(receipt)}.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
+      image: { type: 'jpeg' as const, quality: 0.98 },
       html2canvas: { scale: 2 },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+      jsPDF: { unit: 'mm' as const, format: 'a4', orientation: 'portrait' as const }
     };
     
     html2pdf().from(element).set(options).save();
@@ -422,6 +425,7 @@ const CustomerDashboard: React.FC = () => {
                           {getStatusBadge(shipment.status)}
                         </div>
                         <div className="flex items-center gap-3">
+                          {['pending', 'confirmed', 'booking confirmed', 'awaiting collection', 'ready for pickup'].includes(String(shipment.status || '').toLowerCase()) ? <button type="button" onClick={() => setTimeShipmentId(shipment.id)} className="text-sm font-medium text-gray-600 hover:text-gray-900">Collection details</button> : null}
                           <button
                             type="button"
                             onClick={() => setEditingShipmentId(shipment.id)}
@@ -604,6 +608,9 @@ const CustomerDashboard: React.FC = () => {
         </TabsContent>
 
         <TabsContent value="payments" className="space-y-4">
+          <p className="text-sm text-muted-foreground">Before each payment, confirm the recipient, amount and reference with our Accounts team.</p>
+          <Card><CardHeader><CardTitle>Recorded payments</CardTitle><CardDescription>Confirmed amounts recorded on your issued invoices. Uploaded proofs awaiting review are shown separately below.</CardDescription></CardHeader><CardContent className="space-y-4">{invoiceRows.length?invoiceRows.map(({shipment,invoice})=><section key={shipment.id} className="rounded-lg border p-3"><h3 className="font-semibold">{invoice.invoiceNumber} · {shipment.tracking_number}</h3>{recordedInvoicePayments(invoice).length?recordedInvoicePayments(invoice).map(p=><p key={p.id} className="text-sm mt-2">{new Intl.NumberFormat(undefined,{style:'currency',currency:invoice.currency||'GBP'}).format(p.amount)} · {p.method} · {p.date?new Date(p.date).toLocaleDateString():'Date not recorded'}{p.reference?` · ${p.reference}`:''}</p>):<p className="text-sm text-muted-foreground mt-2">{invoice.paid?'Marked paid by the office; itemised history unavailable.':'No payments recorded yet.'}</p>}</section>):<p>No issued invoices yet.</p>}</CardContent></Card>
+
 
           <PaymentProofUpload />
 
@@ -694,6 +701,7 @@ const CustomerDashboard: React.FC = () => {
         </TabsContent>
       </Tabs>
 
+      <CollectionWindowDialog shipmentId={timeShipmentId} onClose={() => setTimeShipmentId(null)} />
       <EditBookingDialog
         shipmentId={editingShipmentId}
         open={Boolean(editingShipmentId)}

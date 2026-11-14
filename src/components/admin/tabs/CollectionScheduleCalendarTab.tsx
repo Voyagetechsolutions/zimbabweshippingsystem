@@ -1,3 +1,4 @@
+import CollectionDatesManager from '../CollectionDatesManager';
 import React, { useState, useEffect } from 'react';
 import TabHeader from '../TabHeader';
 import ScheduleGenerateApprove from '../ScheduleGenerateApprove';
@@ -311,14 +312,8 @@ const CollectionScheduleCalendarTab = () => {
       for (const schedule of periodSchedules) {
         const pickupDate = format(schedule.date, 'MMMM do, yyyy');
         
-        await supabase
-          .from('collection_schedules')
-          .update({
-            pickup_date: pickupDate,
-            collection_period_id: creatingPeriod?.id,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', schedule.routeId);
+        const result=await (supabase as any).rpc('admin_add_collection_date',{p_schedule_id:schedule.routeId,p_date:format(schedule.date,'yyyy-MM-dd'),p_period_id:creatingPeriod?.id});
+        if(result.error)throw result.error;
       }
 
       toast({
@@ -735,6 +730,7 @@ const CollectionScheduleCalendarTab = () => {
 
   return (
     <div className="space-y-4">
+      <CollectionDatesManager />
       {/* Generate the next round of dates and publish them on approval. Sits
           above the existing manual tools rather than replacing them. */}
       <ScheduleGenerateApprove onPublished={fetchData} />

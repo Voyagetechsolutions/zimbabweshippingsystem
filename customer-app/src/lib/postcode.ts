@@ -1,10 +1,15 @@
+import {addressMatchesCountry} from '../../../src/utils/bookingEntry';
+import { postcodeRoute, collectionPostcodeRoute, routeKey, type PostcodeCoverage } from '../../../src/utils/postcodeRoute';
+import { collectionCountry } from '../../../src/utils/bookingRules';
 export function normalizePostcode(value?:string|null){return(value||'').toUpperCase().replace(/[^A-Z0-9]/g,'')}
 export function outwardCode(value?:string|null){const clean=normalizePostcode(value);return clean.length>4?clean.slice(0,-3):clean}
 
 let UK_ROUTE_PREFIXES: Record<string, string[]> = {};
+let IRISH_COVERAGE: PostcodeCoverage = {};
 let RESTRICTED_UK_PREFIXES = new Set<string>();
 
-export function configurePostcodeCoverage(config: { restrictedPrefixes?: string[]; routes?: Array<{ route: string; prefixes: string[] }> }) {
+export function configurePostcodeCoverage(config: { restrictedPrefixes?: string[]; routes?: Array<{ route: string; prefixes: string[] }> }, ireland: PostcodeCoverage = {}) {
+  IRISH_COVERAGE = ireland;
   UK_ROUTE_PREFIXES = Object.fromEntries((config.routes || []).map((row) => [row.route, row.prefixes || []]));
   RESTRICTED_UK_PREFIXES = new Set(config.restrictedPrefixes || []);
 }
@@ -14,38 +19,18 @@ function postcodePrefix(value?: string | null) {
 }
 
 export function routeForUkPostcode(postcode?: string | null): { route: string | null; restricted: boolean } {
-  const prefix = postcodePrefix(postcode);
-  if (!prefix) return { route: null, restricted: false };
-  const restricted = RESTRICTED_UK_PREFIXES.has(prefix);
-  const route = Object.entries(UK_ROUTE_PREFIXES).find(([, prefixes]) => prefixes.includes(prefix))?.[0] || null;
-  return { route, restricted };
+  const match = postcodeRoute(postcode, { routes: Object.entries(UK_ROUTE_PREFIXES).map(([route, prefixes]) => ({ route, prefixes })), restrictedPrefixes: [...RESTRICTED_UK_PREFIXES] });
+  return { route: match.route, restricted: match.restricted || match.ambiguous };
 }
 
-export function routeForIrelandCity(city: string, schedules: Array<{ route: string; country?: string | null; areas?: any }>) {
-  if (city.trim().length < 3) return null;
-  return schedules.find((schedule) =>
-    String(schedule.country || '').toLowerCase().includes('ireland') &&
-    scheduleMatchesPostcode(schedule.areas, '', city, 'Ireland')
-  )?.route || null;
+export function routeForCollectionPostcode(postcode?: string | null, country?: string | null, city?: string | null) {
+  return collectionPostcodeRoute(postcode, country, { routes: Object.entries(UK_ROUTE_PREFIXES).map(([route,prefixes]) => ({route,prefixes})), restrictedPrefixes: [...RESTRICTED_UK_PREFIXES] }, IRISH_COVERAGE, city);
 }
-// UK schedule areas are town names (LUTON, BEDFORD, CENTRAL LONDON…), so a
-// raw outward-code comparison alone never matches — the town/city (typed or
-// resolved from the postcode via postcodes.io) is matched as well.
-export function scheduleMatchesPostcode(areas:any,postcode?:string|null,city?:string|null,country?:string|null){
-  const values=Array.isArray(areas)?areas:[areas];
-  if(String(country||'').toLowerCase().includes('ireland')){
-    const wanted=normalizePostcode(city);
-    return !wanted||values.some((value)=>{const area=normalizePostcode(String(value||''));return area.includes(wanted)||wanted.includes(area)});
-  }
-  const code=outwardCode(postcode);
-  const town=normalizePostcode(city);
-  if(!code&&town.length<3)return true;
-  return values.some((value)=>{
-    const area=normalizePostcode(String(value||''));
-    if(!area)return false;
-    if(code&&(area.includes(code)||code.includes(area)))return true;
-    return town.length>=3&&(area.includes(town)||town.includes(area));
-  });
+
+/** City selects Ireland routes; schedule areas never override UK postcode mapping. */
+export function scheduleMatchesPostcode(_areas:any,postcode?:string|null,city?:string|null,country?:string|null,route?:string|null){
+  const assigned = routeForCollectionPostcode(postcode, country, city);
+  return Boolean(assigned.route && route && routeKey(assigned.route) === routeKey(route));
 }
 
 // Resolve a full UK postcode to its town/district names via postcodes.io
@@ -129,6 +114,7 @@ export async function searchAddresses(
   query:string,
   near?:{latitude:number;longitude:number}|null,
   limit=6,
+  country?:string,
 ):Promise<AddressSuggestion[]>{
   const trimmed=query.trim();
   if(trimmed.length<3)return[];
@@ -144,6 +130,7 @@ export async function searchAddresses(
       const p=f?.properties||{};
       // Only GB and Ireland are serviceable collection origins.
       if(p.countrycode&&!['GB','IE'].includes(String(p.countrycode).toUpperCase()))continue;
+      if(!addressMatchesCountry(country,p.countrycode,p.postcode))continue;
       const line1=[p.housenumber,p.street||p.name].filter(Boolean).join(' ').trim();
       if(!line1)continue;
       const town=p.city||p.town||p.village||p.district||p.county||'';

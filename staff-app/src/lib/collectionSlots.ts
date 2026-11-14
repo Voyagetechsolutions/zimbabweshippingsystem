@@ -22,6 +22,7 @@ export type CollectionSlot = {
   dispatch_end: string | null;
   dispatch_set_at: string | null;
   change_reason: string | null;
+  customer_accepted_at?: string | null;
   customer_informed_at: string | null;
   customer_informed_via: string | null;
   reminder_sent_at: string | null;
@@ -63,6 +64,9 @@ export type SlotState =
  * ringing someone on Tuesday does not discharge a move made on Wednesday.
  */
 export function slotState(slot?: CollectionSlot | null): SlotState {
+  if (slot?.dispatch_set_at && slot.customer_accepted_at
+    && new Date(slot.customer_accepted_at) >= new Date(slot.dispatch_set_at)
+    && (!slot.requested_at || new Date(slot.customer_accepted_at) >= new Date(slot.requested_at))) return 'scheduled';
   if (!slot?.requested_at) return 'awaiting_customer';
   if (!slot.dispatch_set_at) return 'customer_confirmed';
   if (new Date(slot.requested_at) > new Date(slot.dispatch_set_at)) return 'customer_moved';
@@ -91,7 +95,7 @@ export function owesContact(slot?: CollectionSlot | null): boolean {
 
 const COLUMNS =
   'shipment_id,user_id,collection_date,route,requested_start,requested_end,requested_flexible,requested_at,'
-  + 'dispatch_start,dispatch_end,dispatch_set_at,change_reason,customer_informed_at,customer_informed_via,reminder_sent_at';
+  + 'dispatch_start,dispatch_end,dispatch_set_at,change_reason,customer_accepted_at,customer_informed_at,customer_informed_via,reminder_sent_at';
 
 export async function loadSlots(shipmentIds: string[]): Promise<Record<string, CollectionSlot>> {
   if (!shipmentIds.length) return {};

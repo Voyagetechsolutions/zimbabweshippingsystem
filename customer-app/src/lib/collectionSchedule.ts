@@ -1,22 +1,9 @@
+import { collectionCountry } from '../../../src/utils/bookingRules';
 import { supabase } from './supabase';
 import { parseCollectionDate } from './format';
 import { scheduleMatchesPostcode } from './postcode';
 
-/**
- * The next collection date, resolved exactly the way the website resolves it.
- *
- * The site's hero reads every published row of `collection_schedules`, keeps
- * the ones whose pickup date has not passed, and shows the soonest — so a
- * visitor always sees a real date. The app used to filter that same table down
- * to the customer's own postcode first and, when nothing matched (an area with
- * no published route, a postcode we could not place, a route whose date had
- * gone), had nothing left to show and fell back to "to be confirmed".
- *
- * Both questions are worth answering, so both are: the customer's own area
- * wins when it has an upcoming date, and otherwise the soonest published date
- * anywhere is shown — the same one the website is advertising. There is no
- * third case where we say nothing.
- */
+/** Published dates are only attributed to a customer after a postcode match. */
 
 export type ScheduleRow = {
   id?: string;
@@ -42,7 +29,7 @@ export type NextCollection = {
 };
 
 export function countryLabel(country?: string | null): string {
-  return String(country || '').toLowerCase().includes('ireland') ? 'Ireland' : 'United Kingdom';
+  return collectionCountry(country);
 }
 
 /** Published routes whose date has not passed, soonest first. */
@@ -56,14 +43,15 @@ export function upcomingSchedules<T extends ScheduleRow>(rows: T[]): Array<T & {
     .sort((a, b) => a.parsed.getTime() - b.parsed.getTime());
 }
 
-/** The customer's own next date if their area has one, otherwise the site's. */
+/** An unmatched customer's route needs confirmation; generic browsing may show all routes. */
 export function pickNextCollection(rows: ScheduleRow[], area: Area): NextCollection | null {
-  const upcoming = upcomingSchedules(rows);
+  const upcoming = upcomingSchedules(rows).filter(row => !area.country || collectionCountry(row.country) === collectionCountry(area.country));
   if (!upcoming.length) return null;
   const mine = area.postcode || area.city
-    ? upcoming.find((row) => scheduleMatchesPostcode(row.areas, area.postcode, area.city, area.country))
+    ? upcoming.find((row) => scheduleMatchesPostcode(row.areas, area.postcode, area.city, area.country, row.route))
     : undefined;
-  const chosen = mine || upcoming[0];
+  const chosen = mine || (!area.postcode && !area.city ? upcoming[0] : null);
+  if (!chosen) return null;
   return {
     route: chosen.route,
     date: chosen.parsed,

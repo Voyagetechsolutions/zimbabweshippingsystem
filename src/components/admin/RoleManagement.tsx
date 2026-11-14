@@ -138,7 +138,7 @@ const RoleManagement = () => {
       form.reset({
         name: editingRole.name,
         description: editingRole.description || '',
-        permissions: editingRole.permissions
+        permissions: { ...editingRole.permissions }
       });
     } else if (isCreatingRole) {
       form.reset({

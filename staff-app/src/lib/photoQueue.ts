@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { requestId } from './collectionSubmission';
 import { supabase } from './supabase';
 import { isMissingBackend, isNetworkError } from './offlineQueue';
 
@@ -26,6 +27,8 @@ export type QueuedPhoto = {
   shipmentId: string;
   driverId: string;
   queuedAt: string;
+  proofId?: string;
+  storagePath?: string;
 };
 
 const KEY = 'driver-photo-queue-v1';
@@ -41,18 +44,15 @@ async function readQueue(): Promise<QueuedPhoto[]> {
 }
 
 async function writeQueue(items: QueuedPhoto[]): Promise<void> {
-  try {
-    await AsyncStorage.setItem(KEY, JSON.stringify(items));
-  } catch {
-    // A full disk is not worth crashing a collection over.
-  }
+  await AsyncStorage.setItem(KEY, JSON.stringify(items));
 }
 
 export async function queuePhoto(entry: Omit<QueuedPhoto, 'id' | 'queuedAt'>): Promise<void> {
   const queue = await readQueue();
   queue.push({
     ...entry,
-    id: `${entry.stopId}-${entry.proofType}-${Date.now()}`,
+    id: requestId(),
+    proofId: entry.proofId || requestId(),
     queuedAt: new Date().toISOString(),
   });
   await writeQueue(queue);
@@ -88,27 +88,31 @@ export async function flushPhotoQueue(): Promise<FlushResult> {
   const queue = await readQueue();
   if (!queue.length) return { uploaded: 0, dropped: 0, remaining: 0 };
 
+  const { data: auth } = await supabase.auth.getSession();
+  const currentDriver = auth.session?.user.id;
+  if (!currentDriver) return { uploaded: 0, dropped: 0, remaining: queue.length };
+  // Upgrade old queue entries once, before any network request.
+  for (const item of queue) item.proofId ||= requestId();
+  await writeQueue(queue);
   const keep: QueuedPhoto[] = [];
   let uploaded = 0;
   let dropped = 0;
 
   for (const item of queue) {
+    if (item.driverId !== currentDriver) { keep.push(item); continue; }
     const bytes = await readLocalFile(item.uri);
     if (!bytes) { dropped++; continue; }
 
     try {
-      const path = `${item.driverId}/${item.shipmentId}/${item.stopId}-${item.proofType}-${Date.now()}.jpg`;
+      const path = item.storagePath || `${item.driverId}/${item.shipmentId}/${item.stopId}-${item.proofType}-${item.proofId}.jpg`;
       const { error: uploadError } = await supabase.storage
         .from('driver-proofs')
         .upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
-      if (uploadError) throw uploadError;
+      if (uploadError && String(uploadError.statusCode) !== '409' && !/already exists|duplicate/i.test(uploadError.message)) throw uploadError;
 
-      const { error: rowError } = await supabase.from('driver_proofs').insert({
-        shipment_id: item.shipmentId,
-        stop_id: item.stopId,
-        driver_id: item.driverId,
-        proof_type: item.proofType,
-        storage_path: path,
+      const { error: rowError } = await supabase.rpc('register_driver_proof', {
+        p_id: item.proofId, p_shipment_id: item.shipmentId, p_stop_id: item.stopId,
+        p_proof_type: item.proofType, p_storage_path: path,
       });
       if (rowError) throw rowError;
 

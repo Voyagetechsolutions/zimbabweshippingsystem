@@ -54,7 +54,7 @@ function quoteBadge(q: Quote) {
   return { label: 'New', tone: BADGE.orange };
 }
 
-export default function CustomQuotesScreen({ navigation }: Props) {
+export default function CustomQuotesScreen({ navigation, route }: Props) {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -91,6 +91,14 @@ export default function CustomQuotesScreen({ navigation }: Props) {
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, [load]);
+
+  const quoteId = route.params?.quoteId;
+  useEffect(() => {
+    if (loading || !quoteId) return;
+    const quote = quotes.find(item => item.id === quoteId);
+    if (quote) setDetail(quote);
+    navigation.setParams({ quoteId: undefined });
+  }, [loading, navigation, quoteId, quotes]);
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();

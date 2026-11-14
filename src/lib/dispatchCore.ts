@@ -390,6 +390,7 @@ export type CollectionSlot = {
   dispatch_end: string | null;
   dispatch_set_at: string | null;
   change_reason: string | null;
+  customer_accepted_at?: string | null;
   customer_informed_at: string | null;
   customer_informed_via: string | null;
   reminder_sent_at: string | null;
@@ -428,6 +429,9 @@ export type SlotState =
  * told only counts if it happened after the change it is meant to cover.
  */
 export function slotState(slot?: CollectionSlot | null): SlotState {
+  if (slot?.dispatch_set_at && slot.customer_accepted_at
+    && new Date(slot.customer_accepted_at) >= new Date(slot.dispatch_set_at)
+    && (!slot.requested_at || new Date(slot.customer_accepted_at) >= new Date(slot.requested_at))) return 'scheduled';
   if (!slot?.requested_at) return 'awaiting_customer';
   if (!slot.dispatch_set_at) return 'customer_confirmed';
   if (new Date(slot.requested_at) > new Date(slot.dispatch_set_at)) return 'customer_moved';

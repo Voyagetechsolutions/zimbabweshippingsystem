@@ -1,3 +1,4 @@
+import {keyboardOverlap} from '../../../src/utils/bookingEntry';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dimensions, Keyboard, KeyboardEvent, NativeScrollEvent, NativeSyntheticEvent,
@@ -41,7 +42,7 @@ export function useKeyboardInset() {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const showSub = Keyboard.addListener(showEvent, (event: KeyboardEvent) => {
-      setInset(Math.max(0, Dimensions.get('window').height - (event.endCoordinates?.screenY ?? 0)));
+      setInset(keyboardOverlap(Dimensions.get('window').height,event.endCoordinates?.screenY ?? 0));
     });
     const hideSub = Keyboard.addListener(hideEvent, () => setInset(0));
     return () => { showSub.remove(); hideSub.remove(); };
@@ -53,11 +54,15 @@ export function KeyboardAwareScroll({
   children,
   contentContainerStyle,
   extraBottomSpace = 24,
+  resetKey,
   ...rest
-}: ScrollViewProps & { children: React.ReactNode; extraBottomSpace?: number }) {
+}: ScrollViewProps & { children: React.ReactNode; extraBottomSpace?: number; resetKey?: string | number }) {
   const [inset, setInset] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
   const offsetRef = useRef(0);
+  const keyboardTopRef = useRef(0);
+  const frameRef = useRef<number | null>(null);
+  useEffect(()=>{offsetRef.current=0;scrollRef.current?.scrollTo({y:0,animated:false});},[resetKey]);
 
   const revealFocusedField = useCallback((keyboardTop: number) => {
     const focused: any = (TextInput as any).State?.currentlyFocusedInput?.();
@@ -68,20 +73,26 @@ export function KeyboardAwareScroll({
       // sits above the keyboard.
       const overshoot = y + height + 16 - keyboardTop;
       if (overshoot > 0) {
-        scrollRef.current?.scrollTo({ y: Math.max(0, offsetRef.current + overshoot), animated: true });
+        scrollRef.current?.scrollTo({ y: Math.max(0, offsetRef.current + overshoot), animated: false });
       }
     });
   }, []);
 
+  const updateOverlap = useCallback(()=>{
+    const top=keyboardTopRef.current;
+    if(!top){setInset(0);return;}
+    scrollRef.current?.getNativeScrollRef()?.measureInWindow((_x:number,y:number,_w:number,height:number)=>setInset(keyboardOverlap(y+height,top)));
+    if(frameRef.current!==null)cancelAnimationFrame(frameRef.current);
+    frameRef.current=requestAnimationFrame(()=>{frameRef.current=null;revealFocusedField(top);});
+  },[revealFocusedField]);
+
   useEffect(() => {
     const onShow = (event: KeyboardEvent) => {
       const keyboardTop = event.endCoordinates?.screenY ?? 0;
-      const overlap = Math.max(0, Dimensions.get('window').height - keyboardTop);
-      setInset(overlap);
-      // One frame, so the padding is applied before we scroll against it.
-      requestAnimationFrame(() => revealFocusedField(keyboardTop));
+      keyboardTopRef.current=keyboardTop;
+      updateOverlap();
     };
-    const onHide = () => setInset(0);
+    const onHide = () => {keyboardTopRef.current=0;setInset(0);};
 
     // iOS reports the frame before the keyboard animates in, which keeps the
     // scroll in step with it. Android only ever fires the "did" pair.
@@ -89,8 +100,9 @@ export function KeyboardAwareScroll({
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const showSub = Keyboard.addListener(showEvent, onShow);
     const hideSub = Keyboard.addListener(hideEvent, onHide);
-    return () => { showSub.remove(); hideSub.remove(); };
-  }, [revealFocusedField]);
+    const frameSub = Platform.OS==='ios'?Keyboard.addListener('keyboardWillChangeFrame',onShow):null;
+    return () => { showSub.remove(); hideSub.remove(); frameSub?.remove();if(frameRef.current!==null)cancelAnimationFrame(frameRef.current); };
+  }, [updateOverlap]);
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     offsetRef.current = event.nativeEvent.contentOffset.y;
@@ -101,6 +113,10 @@ export function KeyboardAwareScroll({
     <ScrollView
       {...rest}
       ref={scrollRef}
+      style={[{flex:1},rest.style]}
+      automaticallyAdjustKeyboardInsets={false}
+      onLayout={event=>{rest.onLayout?.(event);updateOverlap();}}
+      onTouchEnd={event=>{rest.onTouchEnd?.(event);if(keyboardTopRef.current)updateOverlap();}}
       onScroll={onScroll}
       scrollEventThrottle={16}
       keyboardShouldPersistTaps={rest.keyboardShouldPersistTaps ?? 'handled'}

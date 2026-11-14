@@ -1,0 +1,5 @@
+import {it,expect} from 'vitest';
+import {hasPickupAddress,keyboardOverlap,addressMatchesCountry} from './bookingEntry';
+it('only skips country selection for a complete saved pickup address',()=>{expect(hasPickupAddress({address:'1 Road',city:'Dublin',country:'Ireland'})).toBe(true);for(const p of [null,{}, {city:'Harare',country:'Zimbabwe'},{address:' ',city:'Dublin',country:'Ireland'}])expect(hasPickupAddress(p)).toBe(false);});
+it('accounts for covered keyboards without adding padding to resized windows',()=>{expect(keyboardOverlap(800,500)).toBe(300);expect(keyboardOverlap(450,500)).toBe(0);expect(keyboardOverlap(800,0)).toBe(0);expect(keyboardOverlap(NaN,500)).toBe(0);});
+it('keeps address suggestions in the chosen service country, including Belfast in Ireland service',()=>{expect(addressMatchesCountry('Ireland','GB','M2 4NH')).toBe(false);expect(addressMatchesCountry('Ireland','IE','D01')).toBe(true);expect(addressMatchesCountry('Ireland','GB','BT1')).toBe(true);expect(addressMatchesCountry('United Kingdom','IE','D01')).toBe(false);});

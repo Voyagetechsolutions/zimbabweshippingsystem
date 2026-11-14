@@ -26,7 +26,7 @@ const ServicesSection: React.FC = () => {
     {
       icon: <Clock className="h-12 w-12 text-zim-green" />,
       title: "Flexible Payment Options",
-      description: "Choose from standard payment, 30-day terms, cash on collection, or pay on arrival.",
+      description: "Pay by bank transfer or cash on collection. Invoices over £1,000 or €1,000 qualify for a 50% split.",
       link: "/services#payment-options"
     },
     {

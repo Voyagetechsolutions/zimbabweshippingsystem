@@ -55,10 +55,12 @@ export function SuggestField({
     }
     if (value.trim().length < minChars) {
       setSuggestions([]);
+      setLoading(false);
       return;
     }
 
     let cancelled = false;
+    setSuggestions([]);
     setLoading(true);
     const timer = setTimeout(async () => {
       const results = await fetcher(value).catch(() => [] as Suggestion[]);

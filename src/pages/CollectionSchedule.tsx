@@ -1,3 +1,4 @@
+import {customerScheduleRows,localDay} from '@/utils/customerSchedule';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
@@ -43,11 +44,15 @@ const CollectionSchedule = () => {
           .order('route', { ascending: true });
 
         if (schedulesError) throw schedulesError;
+        const {data:publishedDates,error:dateError}=await (supabase as any).from('route_collection_dates').select('id,schedule_id,pickup_on').eq('published',true).is('deleted_at',null).gte('pickup_on',localDay()).order('pickup_on',{ascending:true});
+        if(dateError)throw dateError;
+        const displayed=customerScheduleRows(schedulesData||[],publishedDates||[]).map(row=>({...row,pickup_date:/^\d{4}-\d{2}-\d{2}$/.test(row.pickup_date)?new Date(`${row.pickup_date}T12:00:00`).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'}):row.pickup_date}));
+
 
         if (schedulesData && schedulesData.length > 0) {
           // Show every published route, including the Scotland route. Admin
           // controls publication by approving the schedule row.
-          setSchedules(schedulesData);
+          setSchedules(displayed);
           const routes = [...new Set(schedulesData.map(schedule => schedule.route))];
           setAllRoutes(routes);
         } else {

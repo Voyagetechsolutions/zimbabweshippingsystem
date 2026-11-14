@@ -3,7 +3,7 @@
     "name": "Zimbabwe Shipping",
     "slug": "zimbabwe-shiipping",
     "scheme": "zimbabweshipping",
-    "version": "1.1.5",
+    "version": "1.1.12",
     "orientation": "portrait",
     "icon": "./assets/icon-square.png",
     "userInterfaceStyle": "automatic",
@@ -23,7 +23,13 @@
           "microphonePermission": false
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "customer-updates"
+        }
+      ]
     ],
     "ios": {
       "supportsTablet": false,

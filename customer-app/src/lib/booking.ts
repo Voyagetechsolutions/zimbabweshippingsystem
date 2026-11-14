@@ -1,3 +1,4 @@
+import { doorDeliveryFee, drumPurchaseFee, bookableCatalogueItem } from '../../../src/utils/bookingRules';
 import { supabase } from './supabase';
 import { Country, currencyFor, priceFor } from './catalogue';
 import type { BusinessConfig } from './businessConfig';
@@ -61,7 +62,7 @@ export function draftLines(draft: BookingDraft, business: BusinessConfig, delive
   const { symbol } = currencyFor(draft.country);
   const lines: Array<{ label: string; qty: number; unit: number | null }> = [];
   for (const item of business.catalogue) {
-    if (item.id === 'seal') continue; // seals have their own selector
+    if (!bookableCatalogueItem(item, draft.country)) continue; // seals have their own selector
     const qty = draft.items[item.id] || 0;
     if (qty > 0) lines.push({ label: item.label, qty, unit: priceFor(item, draft.country) });
   }
@@ -71,12 +72,9 @@ export function draftLines(draft: BookingDraft, business: BusinessConfig, delive
     if (itemized.length) itemized.forEach((item, index) => lines.push({ label: `Quote item ${index + 1}: ${item.description}`, qty: 1, unit: Number(item.amount) || 0 }));
     else lines.push({ label: `Approved quote: ${draft.quote.description.slice(0, 60)}`, qty: 1, unit: draft.quote.amount });
   }
-  // Buying a drum is the same number in either currency, like the collection
-  // and delivery fees. Priced server-side from app_configuration either way.
+  // Country-specific purchase fees match the server-side booking pricing.
   if (draft.purchaseDrums && draft.purchaseDrums.quantity > 0) {
-    const unit = draft.purchaseDrums.type === 'metal'
-      ? business.fees.metalDrumPurchase
-      : business.fees.plasticDrumPurchase;
+    const unit = drumPurchaseFee(draft.country, draft.purchaseDrums.type, business.fees);
     lines.push({
       label: draft.purchaseDrums.type === 'metal' ? 'Metal drum purchased from us' : 'Plastic barrel purchased from us',
       qty: draft.purchaseDrums.quantity,
@@ -91,7 +89,7 @@ export function draftLines(draft: BookingDraft, business: BusinessConfig, delive
     && Boolean(draft.recipient.name.trim() && draft.recipient.address.trim() && draft.recipient.city.trim());
   const addressCount = deliveryMethod === 'door' ? draft.deliveryAddressIds.length + (directReceiver ? 1 : 0) : 0;
   if (addressCount > 0) {
-    lines.push({ label: `Zimbabwe door delivery (${addressCount} address${addressCount > 1 ? 'es' : ''})`, qty: addressCount, unit: business.fees.doorDeliveryPerAddress });
+    lines.push({ label: `Zimbabwe door delivery (${addressCount} address${addressCount > 1 ? 'es' : ''})`, qty: addressCount, unit: doorDeliveryFee(draft.country, business.fees) });
   }
   const priced = lines.filter((l) => l.unit != null);
   const hasCustom = lines.some((l) => l.unit == null);

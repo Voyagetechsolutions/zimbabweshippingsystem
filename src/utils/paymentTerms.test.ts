@@ -1,78 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { paymentBreakdown, policyFromConfig, DEFAULT_PAYMENT_POLICY } from './paymentTerms';
-
-describe('paymentBreakdown', () => {
-  it('takes a booking under the threshold in full', () => {
-    const b = paymentBreakdown(999.99, 'standard');
-    expect(b.isSplit).toBe(false);
-    expect(b.dueNow).toBe(999.99);
-    expect(b.dueOnCollection).toBe(0);
-  });
-
-  it('splits exactly at the threshold', () => {
-    // "under 1000 is paid in full, above 1000 pays 50%" — 1000 itself is not
-    // under 1000, so it splits.
-    const b = paymentBreakdown(1000, 'standard');
-    expect(b.isSplit).toBe(true);
-    expect(b.dueNow).toBe(500);
-    expect(b.dueOnCollection).toBe(500);
-  });
-
-  it('splits a large standard booking in half', () => {
-    const b = paymentBreakdown(1840, 'standard');
-    expect(b.dueNow).toBe(920);
-    expect(b.dueOnCollection).toBe(920);
-    expect(b.summary).toBe('50% (£920.00) now, £920.00 on collection');
-  });
-
-  it('never loses a penny to rounding', () => {
-    // 1000.01 halves to 500.005; the two halves must still add to the total.
-    const b = paymentBreakdown(1000.01, 'standard');
-    expect(b.dueNow + b.dueOnCollection).toBeCloseTo(b.total, 2);
-  });
-
-  it('adds the pay-on-arrival premium', () => {
-    const b = paymentBreakdown(500, 'payOnArrival');
-    expect(b.premium).toBe(100);
-    expect(b.total).toBe(600);
-  });
-
-  it('tests the threshold against the total, premium included', () => {
-    // 900 + 20% = 1080, which is over the threshold — but pay on arrival is
-    // settled at the far end, so it must not also demand a deposit.
-    const b = paymentBreakdown(900, 'payOnArrival');
-    expect(b.total).toBe(1080);
-    expect(b.isSplit).toBe(false);
-    expect(b.dueNow).toBe(1080);
-  });
-
-  it('does not split cash on collection, however large', () => {
-    const b = paymentBreakdown(5000, 'cashOnCollection');
-    expect(b.isSplit).toBe(false);
-    expect(b.premium).toBe(0);
-    expect(b.dueNow).toBe(5000);
-  });
-
-  it('uses the booking currency symbol', () => {
-    expect(paymentBreakdown(1200, 'standard', '€').summary)
-      .toBe('50% (€600.00) now, €600.00 on collection');
-  });
-
-  it('treats the threshold as the plain number in either currency', () => {
-    // €1000 splits exactly as £1000 does; nothing is converted.
-    expect(paymentBreakdown(1000, 'standard', '€').isSplit).toBe(true);
-    expect(paymentBreakdown(999, 'standard', '€').isSplit).toBe(false);
-  });
-
-  it('handles nonsense totals without producing nonsense money', () => {
-    for (const bad of [NaN, -50, undefined as any, null as any]) {
-      const b = paymentBreakdown(bad, 'standard');
-      expect(b.total).toBe(0);
-      expect(b.dueNow).toBe(0);
-    }
-  });
+import {describe,expect,it} from 'vitest';
+import {paymentBreakdown,policyFromConfig,DEFAULT_PAYMENT_POLICY} from './paymentTerms';
+describe('collection payment terms',()=>{
+ for(const symbol of ['£','€']) {
+  it(`${symbol}999.99 requires full collection payment`,()=>{const r=paymentBreakdown(999.99,'payOnArrival',symbol);expect(r.dueNow).toBe(0);expect(r.dueOnCollection).toBe(999.99);expect(r.dueWithin30Days).toBe(0);expect(r.summary).toContain('in full on collection');});
+  it(`${symbol}1000 requires half on collection and balance in 30 days`,()=>{const r=paymentBreakdown(1000,'payOnArrival',symbol);expect(r.dueOnCollection).toBe(500);expect(r.dueWithin30Days).toBe(500);expect(r.summary).toContain('within 30 days of collection');});
+ }
+ it('preserves every penny when splitting',()=>{const r=paymentBreakdown(1000.01,'payOnArrival');expect(r.dueOnCollection+r.dueWithin30Days).toBeCloseTo(r.total,2);});
+ it('cash and bank transfer use the same strict invoice threshold',()=>{for(const m of ['cashOnCollection','standard'] as const){for(const symbol of ['£','€']){const exact=paymentBreakdown(1000,m,symbol);expect(exact.dueOnCollection).toBe(1000);expect(exact.dueWithin30Days).toBe(0);const above=paymentBreakdown(1000.01,m,symbol);expect(above.dueOnCollection).toBe(500.01);expect(above.dueWithin30Days).toBe(500);}}});
+ it('does not use a premium to cross the goods threshold',()=>{const r=paymentBreakdown(999,'payOnArrival','£',{payOnArrivalPremiumPercent:10});expect(r.total).toBe(1098.9);expect(r.isSplit).toBe(false);});
+ it('does not turn invalid totals into an amount owing',()=>{for(const bad of [NaN,-5,undefined,null])expect(paymentBreakdown(bad as any,'payOnArrival').total).toBe(0);});
 });
-
 describe('policyFromConfig', () => {
   it('reads the live configuration', () => {
     expect(policyFromConfig({ depositThreshold: 2000, depositPercent: 25, payOnArrivalPremiumPercent: 10 }))

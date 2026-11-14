@@ -1,6 +1,7 @@
+import { authNext } from '@/utils/authNavigation';
 
 import React, { useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { useRole } from '@/contexts/RoleContext';
@@ -11,6 +12,7 @@ interface AuthProps {
 }
 
 export const RequireAuth: React.FC<AuthProps> = ({ children }) => {
+  const location = useLocation();
   const { user, loading } = useAuth();
   const { toast } = useToast();
   const [hasShownToast, setHasShownToast] = useState(false);
@@ -31,7 +33,7 @@ export const RequireAuth: React.FC<AuthProps> = ({ children }) => {
   }
 
   if (!user) {
-    return <Navigate to="/auth" replace />;
+    return <Navigate to={`/auth?${new URLSearchParams({ next: location.pathname + location.search + location.hash })}`} replace />;
   }
 
   return <>{children}</>;
@@ -71,6 +73,7 @@ export const RequireAdmin: React.FC<AuthProps> = ({ children }) => {
 };
 
 export const RedirectIfAuthenticated: React.FC<AuthProps> = ({ children }) => {
+  const location = useLocation();
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -78,7 +81,7 @@ export const RedirectIfAuthenticated: React.FC<AuthProps> = ({ children }) => {
   }
 
   if (user) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={authNext(location.search)} replace />;
   }
 
   return <>{children}</>;

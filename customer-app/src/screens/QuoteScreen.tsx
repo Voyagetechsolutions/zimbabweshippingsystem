@@ -1,3 +1,4 @@
+import { collectionCountry } from '../../../src/utils/bookingRules';
 import React, { useState } from 'react';
 import { View, Text, Pressable, StyleSheet, Alert } from 'react-native';
 import { KeyboardAwareScroll } from '../components/KeyboardAwareScroll';
@@ -23,7 +24,7 @@ export default function QuoteScreen() {
   // The pinned footer would otherwise sit under Android's gesture/navigation
   // bar on an edge-to-edge window, putting "Request quote" out of reach.
   const insets = useSafeAreaInsets();
-  const [country, setCountry] = useState<Country>(profile?.country === 'Ireland' ? 'Ireland' : 'United Kingdom');
+  const [country, setCountry] = useState<Country>(collectionCountry(profile?.country));
   const returningResident = route.params?.type === 'returning_resident';
   const [items, setItems] = useState(['']);
   const [moveDate, setMoveDate] = useState('');

@@ -121,9 +121,9 @@ const Receipt = () => {
     const options = {
       margin: 10,
       filename: `receipt-${receipt?.receipt_number || 'zimbabwe-shipping'}.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
+      image: { type: 'jpeg' as const, quality: 0.98 },
       html2canvas: { scale: 2 },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+      jsPDF: { unit: 'mm' as const, format: 'a4', orientation: 'portrait' as const }
     };
     
     html2pdf().from(receiptElement).set(options).save();
@@ -160,7 +160,7 @@ const Receipt = () => {
     
     switch(method) {
       case 'payOnArrival':
-        return `Pay on Arrival (${business.fees.payOnArrivalPremiumPercent}% Premium)`;
+        return 'Pay on Arrival';
       case 'cashOnCollection':
         return 'Pay Full on Collection';
       case 'bankTransfer':

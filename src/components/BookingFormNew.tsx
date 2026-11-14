@@ -25,7 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AlertCircle, CheckCircle2, Package, Ship, Info, User, Phone, FileBox, ClipboardList } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { getRouteForPostalCode, getIrelandRouteForCity, restrictedPostalCodes } from '@/utils/postalCodeUtils';
+import { getRouteForPostalCode, restrictedPostalCodes } from '@/utils/postalCodeUtils';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
 
@@ -155,35 +155,15 @@ const BookingFormNew: React.FC<BookingFormNewProps> = ({ onSubmitComplete, onReq
   const watchPickupCity = form.watch('pickupCity');
   
   useEffect(() => {
-    if (watchCountry === 'England' && watchPostcode) {
-      // Check if this is a restricted postal code
-      const postCodePrefix = watchPostcode.toUpperCase().match(/^[A-Z]{1,2}/)?.[0];
-      const isRestricted = postCodePrefix && restrictedPostalCodes.includes(postCodePrefix);
-      
-      setIsRestrictedPostcode(isRestricted);
-      
-      if (isRestricted) {
-        toast({
-          title: "Contact Support",
-          description: `Please contact ${business.company.ukPhone||''} to place a booking manually. We currently don't have a schedule for this route unless manually booking.`,
-          variant: "destructive"
-        });
-        return;
-      }
-      
-      const route = getRouteForPostalCode(watchPostcode);
-      setDetectedRoute(route);
-      
-      if (route) {
-        const matchingRoute = availableRoutes.find(item => item.route === route);
-        if (matchingRoute) {
-          setCollectionDate(matchingRoute.pickupDate);
-          form.setValue('collectionRoute', route);
-          form.setValue('collectionDate', matchingRoute.pickupDate);
-        }
-      }
-    }
-  }, [watchPostcode, watchCountry, watchPickupCity, availableRoutes, form, toast]);
+    const route = getRouteForPostalCode(watchPostcode || '', watchCountry, watchPickupCity);
+    const prefix = String(watchPostcode || '').toUpperCase().match(/^[A-Z]{1,2}/)?.[0];
+    setIsRestrictedPostcode(watchCountry === 'England' && Boolean(prefix && restrictedPostalCodes.includes(prefix)));
+    setDetectedRoute(route);
+    const matching = route ? availableRoutes.find(item => item.route === route) : null;
+    setCollectionDate(matching?.pickupDate || null);
+    form.setValue('collectionRoute', route || '');
+    form.setValue('collectionDate', matching?.pickupDate || '');
+  }, [watchPostcode, watchPickupCity, watchCountry, availableRoutes, form]);
 
   // Handle form submission
   const onSubmit = async (values: FormValues) => {

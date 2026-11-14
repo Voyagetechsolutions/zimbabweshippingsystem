@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, ScrollView, Pressable, StyleSheet, ActivityIndicator, Image, Linking, Modal, Platform, TextInput } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, ActivityIndicator, Image, Linking, Modal, Platform, TextInput, AppState } from 'react-native';
 // Alert comes from lib/alerts, not react-native: these screens build their
 // button lists from data, and a native Android alert shows at most three
 // buttons. The 12 configured failed-stop reasons became 2 reachable ones.
@@ -7,6 +7,8 @@ import { Alert } from '../lib/alerts';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useFocusEffect } from '@react-navigation/native';
+import { collectionPriceRows, collectionEvidence } from '../../../src/utils/driverCollection';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { colors, radius, spacing } from '../theme';
@@ -17,7 +19,8 @@ import {
 } from '../lib/shipment';
 import { buildInvoiceHtml, buildDeliveryNoteHtml, sharePdf } from '../lib/documents';
 import { routeKey } from '../lib/collections';
-import { invoicePrefill, isIssued, prefillLineCount } from '../lib/invoice';
+import { invoicePrefill, isIssued, prefillLineCount, getPaymentSummary, getInvoiceStatus, invoiceSymbol } from '../lib/invoice';
+import RecordPaymentButton from '../components/RecordPaymentButton';
 import { loadRouteCoverage, routeForAddress, type RouteMatch } from '../lib/postcodeRoutes';
 import {
   collectionDateLabel, loadSchedules, resolveCollection,
@@ -111,6 +114,8 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
   /** The office delivery note, from the register — not the driver's door record. */
   const [noteRecord, setNoteRecord] = useState<any>(null);
   const [raising, setRaising] = useState<null | 'invoice' | 'note'>(null);
+  const [collectionReceipt,setCollectionReceipt]=useState<any>(null);
+  const [collectionError, setCollectionError] = useState<string | null>(null);
   const [photos, setPhotos] = useState<ProofPhoto[]>([]);
   const [deletedPhotoCount, setDeletedPhotoCount] = useState(0);
   const [paymentProof, setPaymentProof] = useState<any>(null);
@@ -124,21 +129,27 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
   const [suggestedRoute, setSuggestedRoute] = useState<RouteMatch | null>(null);
 
   const load = useCallback(async () => {
-    const { data: fresh } = await supabase.from('shipments').select('*').eq('id', route.params.shipment.id).maybeSingle();
+    const { data: fresh, error: freshError } = await supabase.from('shipments').select('*').eq('id', route.params.shipment.id).maybeSingle();
+    if (freshError || !fresh) { setCollectionError(freshError?.message || 'Shipment could not be loaded.'); return; }
+    setCollectionError(null);
     const s = (fresh as Shipment) || route.params.shipment;
     setShipment(s);
     setSelected((cur) => cur || s.status);
 
-    const [sealResult, invoiceResult, noteResult, proofResult, paymentProofResult, stopResult, noteRecordResult] = await Promise.all([
+    const [sealResult, invoiceResult, noteResult, proofResult, paymentProofResult, stopResult, noteRecordResult, receiptResult] = await Promise.all([
       supabase.from('shipment_seals').select('*').eq('shipment_id', s.id).maybeSingle(),
       supabase.from('driver_invoices').select('*').eq('shipment_id', s.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('delivery_notes').select('*').eq('shipment_id', s.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
-      supabase.from('driver_proofs').select('id,proof_type,captured_at,storage_path,deleted_at').eq('shipment_id', s.id).order('captured_at'),
+      supabase.from('driver_proofs').select('id,proof_type,captured_at,storage_path,deleted_at').eq('shipment_id', s.id).order('captured_at', {ascending:false}),
       supabase.from('payment_proofs').select('*').eq('shipment_id', s.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('driver_run_stops').select('status,run:driver_runs(status,driver_id)').eq('shipment_id', s.id).neq('status', 'failed').order('created_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('delivery_note_records').select('*').eq('shipment_id', s.id).is('voided_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('collection_completion_receipts').select('*').eq('shipment_id',s.id).order('created_at',{ascending:false}).limit(1).maybeSingle(),
     ]);
 
+    const readError = [sealResult, invoiceResult, noteResult, proofResult, paymentProofResult, stopResult, noteRecordResult, receiptResult].find(r => r.error)?.error;
+    if (readError) setCollectionError(`Some collection details could not be loaded: ${readError.message}`);
+    setCollectionReceipt(receiptResult.data||null);
     setSeals(sealResult.data || null);
     setInvoiceRow(invoiceResult.data || null);
     setDeliveryNote(noteResult.data || null);
@@ -157,7 +168,8 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
     setDeletedPhotoCount(proofRows.filter((p) => p.deleted_at).length);
     const active = proofRows.filter((p) => !p.deleted_at);
     const withUrls = await Promise.all(active.map(async (p) => {
-      const { data } = await supabase.storage.from('driver-proofs').createSignedUrl(p.storage_path, 3600);
+      const { data, error } = await supabase.storage.from('driver-proofs').createSignedUrl(p.storage_path, 3600);
+      if (error) setCollectionError(`Photograph unavailable: ${error.message}`);
       return { ...p, signedUrl: data?.signedUrl } as ProofPhoto;
     }));
     setPhotos(withUrls);
@@ -168,7 +180,20 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
     } else setProofUri(null);
   }, [route.params.shipment]);
 
-  useEffect(() => { load(); }, [load]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useEffect(() => {
+    const refresh = () => { void load(); };
+    const id = route.params.shipment.id;
+    const channel = supabase.channel(`staff-collection:${id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shipments', filter: `id=eq.${id}` }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_invoices', filter: `shipment_id=eq.${id}` }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_proofs', filter: `shipment_id=eq.${id}` }, refresh)
+      .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
+    const active = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    // Realtime is supplemental: periodic reads recover missed events and expired photo URLs.
+    const timer = setInterval(refresh, 30000);
+    return () => { clearInterval(timer); active.remove(); void supabase.removeChannel(channel); };
+  }, [load, route.params.shipment.id]);
   // The published schedule is what actually decides a booking's route and
   // date. Loaded once so every shipment can be shown against it.
   useEffect(() => { loadSchedules().then(setSchedules); }, []);
@@ -233,6 +258,7 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
     : '';
   const terminal = shipment.status === 'Delivered' || shipment.status === 'Cancelled';
   const meta: any = shipment.metadata || {};
+  const collectionMeta=collectionEvidence(meta,collectionReceipt);
   const invoice = meta.invoice || {};
   /** Priced by the booking is not the same as raised by the office. */
   const invoiceIssued = isIssued(invoice);
@@ -287,12 +313,10 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
 
   const writeMetadata = async (patch: any, extra: Record<string, unknown> = {}) => {
     const metadata = { ...(shipment.metadata || {}), ...patch };
-    const { error } = await supabase.from('shipments')
-      .update({ metadata, updated_at: new Date().toISOString(), ...extra })
-      .eq('id', shipment.id);
+    const {data,error}=await supabase.rpc('save_staff_shipment_details',{p_shipment_id:shipment.id,p_patch:patch,p_extra:extra});
     if (error) throw error;
-    setShipment({ ...shipment, metadata, ...(extra as any), updated_at: new Date().toISOString() });
-    return metadata;
+    setShipment(data as Shipment);
+    return data.metadata;
   };
 
   // ── Address verification ────────────────────────────────────────────────
@@ -459,11 +483,11 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
   const confirmShipment = () => {
     Alert.alert(
       'Confirm this shipment',
-      'Everything above has been checked with the customer? Confirming locks the shipping details so they cannot change before collection.',
+      'Everything above has been checked with the customer? Confirmation records that you checked these details. Customers can still correct their booking before collection starts.',
       [
         { text: 'Not yet', style: 'cancel' },
         {
-          text: 'Confirm & lock',
+          text: 'Confirm details',
           onPress: async () => {
             setBusy(true);
             try {
@@ -923,13 +947,21 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
           <Row k="Delivery note" v={deliveryNote ? deliveryNote.status : (shipment as any).delivery_note_status || 'Draft'} />
         </View>
 
+        {collectionError ? <View style={styles.card}><Text style={styles.blockText}>{collectionError}</Text><Pressable onPress={() => void load()}><Text style={styles.btnOutlineText}>Refresh collection details</Text></Pressable></View> : null}
+        {collectionMeta?.driverCollection ? <View style={styles.card}><Text style={styles.sectionHeading}>Collection prices</Text><Text>{collectionReceipt ? `Permanent driver receipt: ${collectionReceipt.id}` : "Legacy saved copy; later office amendments may be included."}</Text><Row k="Recorded" v={new Date(collectionMeta.driverCollection.recordedAt).toLocaleString()} />{collectionPriceRows(collectionMeta).map((line:any) => <View key={line.id}><Text style={styles.itemLabel}>{line.description} × {line.quantity}</Text><Row k="Booking price" v={line.bookingPrice === null ? 'Not specified' : `${invoiceSymbol(collectionMeta.driverCollection.currency)}${line.bookingPrice.toFixed(2)}`} /><Row k="Collected price" v={`${invoiceSymbol(collectionMeta.driverCollection.currency)}${line.collectedPrice.toFixed(2)}`} /></View>)}<Row k="Saved collection total" v={`${invoiceSymbol(collectionMeta.driverCollection.currency)}${Number(collectionMeta.driverCollection.total).toFixed(2)}`} /><Text style={styles.blockText}>Use Edit shipment or the invoice editor to amend final charges.</Text></View> : null}
         {/* ── Payment ── */}
         <Text style={styles.sectionHeading}>Payment</Text>
         <View style={styles.card}>
           <Row k="Method" v={invoice.paymentTerms || meta.pricing?.paymentMethod || '—'} />
           <Row k="Currency" v={invoice.currency || meta.pricing?.currency || 'GBP'} />
-          <Row k="Amount" v={paymentAmount(shipment)} />
-          <Row k="Status" v={invoice.paid ? 'Paid' : invoiceRow?.status || 'Payment due'} />
+          <Row k={invoiceIssued ? 'Invoice total' : 'Booking estimate'} v={paymentAmount(shipment)} />
+          {invoiceIssued ? <>
+            <Row k="Received" v={`${invoiceSymbol(invoice.currency)}${getPaymentSummary(invoice).paidAmount.toFixed(2)}`} />
+            <Row k="Balance owing" v={`${invoiceSymbol(invoice.currency)}${getPaymentSummary(invoice).balance.toFixed(2)}`} />
+            <Row k="Status" v={getInvoiceStatus(invoice)} />
+            <RecordPaymentButton shipment={shipment} onSaved={load} />
+          </> : null}
+          {(invoice.payments || []).map((payment:any,index:number) => <View key={payment.id || index}><Row k="Payment recorded" v={`${invoiceSymbol(payment.currency || invoice.currency)}${Number(payment.amount || 0).toFixed(2)} · ${payment.method || 'Not specified'}`} /><Row k="When" v={payment.recordedAt ? new Date(payment.recordedAt).toLocaleString() : payment.date || 'Not recorded'} /><Row k="Recorded by" v={payment.recordedBy && payment.recordedBy === meta.driverCollection?.driverId ? driverName || payment.recordedBy : payment.recordedBy || 'Legacy receipt'} /><Row k="Verification / reconciliation" v={`${payment.status || 'Recorded'} / ${payment.reconciliationStatus || 'Not recorded'}`} /></View>)}
           <Text style={styles.blockLabel}>PROOF OF PAYMENT</Text>
           {paymentProof ? (
             <>
@@ -1049,7 +1081,7 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
               {photos.map((p) => (
                 <Pressable key={p.id} onPress={() => p.signedUrl && setViewer(p.signedUrl)} style={styles.photoCell}>
                   {p.signedUrl ? <Image source={{ uri: p.signedUrl }} style={styles.photoThumb} /> : <View style={styles.photoThumb} />}
-                  <Text style={styles.photoMeta} numberOfLines={1}>{p.proof_type.replace(/_/g, ' ')}</Text>
+                  <Text style={styles.photoMeta} numberOfLines={1}>{p.proof_type === 'seal' ? 'Seal codes' : p.proof_type === 'pickup_departure' ? 'Goods collected' : p.proof_type.replace(/_/g, ' ')}</Text>
                   <Text style={styles.photoMeta}>{new Date(p.captured_at).toLocaleDateString()}</Text>
                 </Pressable>
               ))}

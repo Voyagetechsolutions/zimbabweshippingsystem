@@ -1,3 +1,6 @@
+import { shipmentChargeText } from '@/utils/shipmentCharge';
+import CollectionSyncPanel from '@/components/admin/CollectionSyncPanel';
+import { getInvoiceData, getPaymentSummary } from '@/components/admin/BillingInvoiceGenerator';
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
@@ -312,20 +315,7 @@ const ShipmentManagementTab = () => {
     return collectionData;
   };
   
-  const getPaymentAmount = (shipment: Shipment): string => {
-    const metadata = shipment.metadata || {};
-    const amount = metadata.payment?.amount || 
-                  metadata.paymentAmount || 
-                  metadata.amount || 
-                  metadata.totalAmount || 
-                  metadata.total || 
-                  metadata.pricing?.total || 
-                  metadata.cost || 
-                  metadata.price || 
-                  metadata.quotedAmount;
-    
-    return amount ? `£${amount}` : 'Amount to be confirmed';
-  };
+  const getPaymentAmount = (shipment: Shipment): string => shipmentChargeText(shipment.metadata);
 
   const getStatusProgress = (status: string) => {
     const currentStep = STATUS_STEPS.indexOf(status);
@@ -598,6 +588,7 @@ const ShipmentManagementTab = () => {
               
               <ScrollArea className="flex-1 pr-4">
                 <div className="space-y-6">
+<CollectionSyncPanel shipmentId={viewingShipment.id} />
                   {/* Progress Tracker */}
                   <div className="space-y-2">
                     <h3 className="font-medium">Shipment Progress</h3>
@@ -675,6 +666,7 @@ const ShipmentManagementTab = () => {
                       </CardHeader>
                       <CardContent className="p-4 pt-0">
                         <p className="text-2xl font-bold break-words">{getPaymentAmount(viewingShipment)}</p>
+                        {viewingShipment.metadata?.invoice?.invoiceNumber && !viewingShipment.metadata.invoice.deletedAt ? <p className="text-sm">Received: {getInvoiceData(viewingShipment).currency} {getPaymentSummary(getInvoiceData(viewingShipment)).paidAmount.toFixed(2)} · Owing: {getInvoiceData(viewingShipment).currency} {getPaymentSummary(getInvoiceData(viewingShipment)).balance.toFixed(2)}</p> : <p className="text-sm text-muted-foreground">Booking estimate</p>}
                       </CardContent>
                     </Card>
                   </div>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
 // fewer, but visible on web and scrollable when Android would drop the rest.
 import { Alert } from '../../lib/alerts';
@@ -14,6 +14,7 @@ import {
 import { Badge, BADGE, Avatar, Card, SectionLabel, Loading, ErrorState } from '../../components/adminui';
 import RunMap from '../../components/RunMap';
 import type { RunsStackParams } from '../../navigation/types';
+import { getInvoice, getPaymentSummary, hasIssuedInvoice, invoiceSymbol } from '../../lib/invoice';
 
 type Props = NativeStackScreenProps<RunsStackParams, 'RunDetail'>;
 
@@ -44,6 +45,31 @@ export default function RunDetailScreen({ route, navigation }: Props) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [slots, setSlots] = useState<Record<string, CollectionSlot>>({});
+  const [editOpen, setEditOpen] = useState(false);
+  const [runForm, setRunForm] = useState({ route_name: '', vehicle_label: '', scheduled_start: '', scheduled_end: '' });
+  const openEdit = () => {
+    setRunForm({ route_name: run.route_name || '', vehicle_label: run.vehicle_label || '', scheduled_start: hhmm(run.scheduled_start), scheduled_end: hhmm(run.scheduled_end) });
+    setEditOpen(true);
+  };
+  const saveRun = async () => {
+    if (busy) return;
+    const { scheduled_start: start, scheduled_end: end } = runForm;
+    const validTime = (time: string) => !time || /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+    if (!runForm.route_name.trim() || !validTime(start) || !validTime(end) || (start && end && end <= start)) {
+      Alert.alert('Check route details', 'Enter a route name and valid HH:MM times, with the end after the start.'); return;
+    }
+    setBusy(true);
+    try {
+      const { data, error: saveError } = await supabase.from('driver_runs').update({
+        route_name: runForm.route_name.trim(), vehicle_label: runForm.vehicle_label.trim() || null,
+        scheduled_start: start || null, scheduled_end: end || null, updated_at: new Date().toISOString(),
+      }).eq('id', runId).eq('status', run.status).select('id').single();
+      if (saveError || !data) throw saveError || new Error('The run changed. Refresh and try again.');
+      setEditOpen(false); await load();
+      Alert.alert('Route updated', 'The driver will see the updated route details.');
+    } catch (e: any) { Alert.alert('Could not edit route', e?.message); }
+    finally { setBusy(false); }
+  };
 
   const load = useCallback(async () => {
     setError(null);
@@ -181,6 +207,8 @@ export default function RunDetailScreen({ route, navigation }: Props) {
     .map((s) => ({
       id: s.id, latitude: Number(s.latitude), longitude: Number(s.longitude),
       title: `${s.stop_order}. ${senderName(s.shipment)}`, description: s.address || '',
+      order: s.stop_order,
+      done: ['completed', 'failed'].includes(s.status),
       kind: (s.stop_type === 'delivery' ? 'delivery' : 'collection') as 'collection' | 'delivery',
     }));
   const badge = run.status === 'active' ? BADGE.blue : run.status === 'completed' ? BADGE.green : run.status === 'cancelled' ? BADGE.red : BADGE.orange;
@@ -207,6 +235,14 @@ export default function RunDetailScreen({ route, navigation }: Props) {
           </Pressable>
         </View> : null}
       </Card>
+
+      {!['completed', 'cancelled'].includes(run.status) ? <Card>
+        <Pressable style={[styles.actionButton, styles.primaryAction]} disabled={busy} onPress={openEdit}>
+          <Text style={styles.primaryActionText}>Edit route details</Text>
+        </Pressable>
+        <Pressable style={styles.actionButton} onPress={()=>navigation.navigate('BuildRoute',{date:run.run_date,driverRunId:run.id,driverId:run.driver_id,routeName:run.route_name,runType:run.run_type === 'delivery' ? 'delivery' : 'pickup'})}><Text style={styles.meta}>{run.run_type === 'delivery' ? '+ Add deliveries to this Zimbabwe run' : '+ Add customers to this collection run'}</Text></Pressable>
+        <Text style={styles.meta}>Change the route name, vehicle and working hours. Use the arrows beside open stops to reorder them, or × to remove a stop.</Text>
+      </Card> : null}
 
       {untold.length ? (
         <View style={styles.owedCard}>
@@ -245,6 +281,7 @@ export default function RunDetailScreen({ route, navigation }: Props) {
               <Text style={styles.meta} numberOfLines={2}>{stop.address || '—'}</Text>
               <Text style={styles.meta}>{stop.stop_type === 'delivery' ? 'Delivery' : 'Collection'}{stop.completed_at ? ` · done ${new Date(stop.completed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</Text>
               {description ? <Text style={styles.goods} numberOfLines={3}>{description}</Text> : null}
+              {hasIssuedInvoice(shipment) ? <Text style={styles.meta}>Charged {invoiceSymbol(getInvoice(shipment).currency)}{getPaymentSummary(getInvoice(shipment)).total.toFixed(2)} · Received {invoiceSymbol(getInvoice(shipment).currency)}{getPaymentSummary(getInvoice(shipment)).paidAmount.toFixed(2)} · Owing {invoiceSymbol(getInvoice(shipment).currency)}{getPaymentSummary(getInvoice(shipment)).balance.toFixed(2)}</Text> : null}
               {stop.status === 'failed' ? (
                 <Text style={styles.exception}>Exception: {String(stop.failure_reason || 'other').replace(/_/g, ' ')}{stop.failure_note ? ` — ${stop.failure_note}` : ''}</Text>
               ) : null}
@@ -261,6 +298,7 @@ export default function RunDetailScreen({ route, navigation }: Props) {
                         ? ` · customer asked for ${requestedLabel(slot)}`
                         : slot.requested_flexible ? ' · customer is flexible' : ''}
                     </Text>
+                    {slot.customer_accepted_at && slotState(slot) === 'scheduled' ? <Text style={styles.slotOk}>Customer accepted this window</Text> : null}
                     {state === 'awaiting_customer' ? (
                       <Text style={styles.slotMuted}>Customer has not chosen a time yet.</Text>
                     ) : null}
@@ -289,7 +327,7 @@ export default function RunDetailScreen({ route, navigation }: Props) {
                 );
               })() : null}
             </View>
-            {!['completed', 'failed'].includes(stop.status) && run.status !== 'completed' ? (
+            {!['completed', 'failed'].includes(stop.status) && !['completed', 'cancelled'].includes(run.status) ? (
               <View style={styles.stopActions}>
                 <Pressable onPress={() => moveStop(stop, 'up')} hitSlop={6}>
                   <Ionicons name="chevron-up-circle-outline" size={20} color={colors.textMuted} />
@@ -326,6 +364,18 @@ export default function RunDetailScreen({ route, navigation }: Props) {
           </Pressable>
         </View>
       ) : null}
+
+      <Modal visible={editOpen} transparent animationType="fade" onRequestClose={() => !busy && setEditOpen(false)}>
+        <View style={styles.modalShade}><View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>Edit route details</Text>
+          {(['route_name', 'vehicle_label', 'scheduled_start', 'scheduled_end'] as const).map((key) => <View key={key}>
+            <Text style={styles.meta}>{({ route_name: 'Route name', vehicle_label: 'Vehicle', scheduled_start: 'Start (HH:MM)', scheduled_end: 'End (HH:MM)' })[key]}</Text>
+            <TextInput accessibilityLabel={key} editable={!busy} style={{ borderWidth: 1, borderColor: colors.border, padding: 12, marginBottom: 12, borderRadius: 8, color: colors.text }} value={runForm[key]} onChangeText={(value) => setRunForm({ ...runForm, [key]: value })} />
+          </View>)}
+          <Pressable style={[styles.actionButton, styles.primaryAction]} disabled={busy} onPress={saveRun}><Text style={styles.primaryActionText}>{busy ? 'Saving…' : 'Save route'}</Text></Pressable>
+          <Pressable style={styles.modalCancel} disabled={busy} onPress={() => setEditOpen(false)}><Text style={styles.modalCancelText}>Cancel</Text></Pressable>
+        </View></View>
+      </Modal>
 
       <Modal visible={pickerOpen} transparent animationType="fade" onRequestClose={() => setPickerOpen(false)}>
         <Pressable style={styles.modalShade} onPress={() => setPickerOpen(false)}>

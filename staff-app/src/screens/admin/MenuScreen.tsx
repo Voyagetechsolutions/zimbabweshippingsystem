@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import { supabase } from '../../lib/supabase';
 import { View, Text, SectionList, Pressable, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +23,7 @@ type Item = {
   // Finance-only entries are hidden from logistics/operations staff.
   finance?: boolean;
   adminOnly?: boolean;
+  superOnly?: boolean;
 };
 
 // Enterprise-style categories: Operations / Sales / Finance / Administration.
@@ -53,6 +56,7 @@ const SECTIONS: { title: string; data: Item[] }[] = [
       { label: 'Finance Overview', icon: 'wallet-outline', to: 'FinanceOverview', finance: true },
       { label: 'Invoices', icon: 'receipt-outline', to: 'Periods', params: { mode: 'invoices' }, finance: true },
       { label: 'Payments', icon: 'card-outline', to: 'Periods', params: { mode: 'payments' }, finance: true },
+      { label: 'Collection Reconciliation', icon: 'receipt-outline', to: 'CollectionReconciliation', finance:true },
       { label: 'Reports', icon: 'stats-chart-outline', to: 'Reports' },
       // Revenue by route and by consignment, and what each customer is worth.
       // Both read the same database functions the website reads.
@@ -64,12 +68,15 @@ const SECTIONS: { title: string; data: Item[] }[] = [
   {
     title: 'Administration',
     data: [
+      { label: 'Company Activity & Access', icon: 'shield-checkmark-outline', to: 'CompanyActivity', superOnly: true },
       { label: 'Settings', icon: 'settings-outline', to: 'Account' },
     ],
   },
 ];
 
 export default function MenuScreen({ navigation }: Props) {
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  useFocusEffect(useCallback(() => { let live = true; void supabase.rpc('is_super_admin').then(({data,error}) => { if(live) setIsSuperAdmin(!error && data === true); }); return () => {live = false;}; }, []));
   const { clearRole } = useViewRole();
   const { canAccessFinance, canSwitchDashboards } = useAuth();
   // Logistics staff share this dashboard but must not see finance or staff
@@ -78,6 +85,7 @@ export default function MenuScreen({ navigation }: Props) {
     .map((section) => ({
       ...section,
       data: section.data.filter((item) => {
+        if (item.superOnly && !isSuperAdmin) return false;
         if (item.finance && !canAccessFinance) return false;
         if (item.adminOnly && !canSwitchDashboards) return false;
         return true;

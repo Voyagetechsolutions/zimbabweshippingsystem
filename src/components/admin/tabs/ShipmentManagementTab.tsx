@@ -1,3 +1,6 @@
+import { shipmentChargeText } from '@/utils/shipmentCharge';
+import CollectionSyncPanel from '@/components/admin/CollectionSyncPanel';
+import { getInvoiceData, getPaymentSummary } from '@/components/admin/BillingInvoiceGenerator';
 import React, { useState, useEffect } from 'react';
 import TabHeader from '@/components/admin/TabHeader';
 import { format, isValid } from 'date-fns';
@@ -578,20 +581,7 @@ const ShipmentManagementTab = () => {
     };
   };
 
-  const getPaymentAmount = (shipment: Shipment): string => {
-    const metadata = shipment.metadata || {};
-    const amount = metadata.payment?.amount ||
-      metadata.paymentAmount ||
-      metadata.amount ||
-      metadata.totalAmount ||
-      metadata.total ||
-      metadata.pricing?.total ||
-      metadata.cost ||
-      metadata.price ||
-      metadata.quotedAmount;
-
-    return amount ? `£${amount}` : 'Amount to be confirmed';
-  };
+  const getPaymentAmount = (shipment: Shipment): string => shipmentChargeText(shipment.metadata);
 
   const getShipmentType = (shipment: Shipment): { type: string; details: string } => {
     const metadata = shipment.metadata || {};
@@ -1018,6 +1008,7 @@ const ShipmentManagementTab = () => {
                 </div>
               </div>
 
+<CollectionSyncPanel shipmentId={viewingShipment.id} />
               {/* Progress Bar */}
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -1117,9 +1108,10 @@ const ShipmentManagementTab = () => {
                       <span className="font-medium">{viewingShipment.destination || 'Zimbabwe'}</span>
                     </div>
                     <div className="flex justify-between text-xs">
-                      <span className="text-muted-foreground">Payment:</span>
+                      <span className="text-muted-foreground">{viewingShipment.metadata?.invoice?.invoiceNumber ? 'Invoice total:' : 'Booking estimate:'}</span>
                       <span className="font-medium">{getPaymentAmount(viewingShipment)}</span>
                     </div>
+                    {viewingShipment.metadata?.invoice?.invoiceNumber && !viewingShipment.metadata.invoice.deletedAt ? <p className="text-xs">Received: {getInvoiceData(viewingShipment).currency} {getPaymentSummary(getInvoiceData(viewingShipment)).paidAmount.toFixed(2)} · Owing: {getInvoiceData(viewingShipment).currency} {getPaymentSummary(getInvoiceData(viewingShipment)).balance.toFixed(2)}</p> : null}
                   </div>
                 </div>
               </div>

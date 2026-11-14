@@ -1,3 +1,4 @@
+import { deliveryCustomerName } from '@/utils/runPlanning';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, CalendarDays, ChevronRight, Layers, Loader2, MapPin as MapPinIcon, MessageCircle, Navigation, Phone,
@@ -35,11 +36,12 @@ export default function DispatchBoard({ date, onDateChange, onOpenRun, onBuild, 
   date: string;
   onDateChange: (date: string) => void;
   onOpenRun: (runId: string) => void;
-  onBuild: (date: string) => void;
+  onBuild: (date: string, runType: 'pickup' | 'delivery') => void;
   onOpenGroups: () => void;
 }) {
   const { user } = useAuth();
   const { toast } = useToast();
+  const [runType,setRunType] = useState<'pickup' | 'delivery'>('pickup');
   const [data, setData] = useState<DispatchBoardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,15 +69,15 @@ export default function DispatchBoard({ date, onDateChange, onOpenRun, onBuild, 
   ], load);
 
   const drivers = data?.drivers || [];
-  const runs = data?.runs || [];
-  const stops = data?.stops || [];
+  const runs = (data?.runs || []).filter(r => (r.run_type === 'delivery' ? 'delivery' : 'pickup') === runType);
+  const stops = (data?.stops || []).filter(s => runs.some(r => r.id === s.run_id));
   const liveRuns = runs.filter((r) => r.status !== 'cancelled');
   const driverById = useMemo(() => new Map(drivers.map((d) => [d.id, d])), [drivers]);
   const shipmentById = useMemo(() => new Map((data?.shipments || []).map((s) => [s.id, s])), [data]);
   const positions = useMemo(() => mergeDriverPositions(data?.positions || [], data?.presence || []), [data]);
   const groups = useMemo(() => (data
-    ? buildRouteGroups({ date, schedules: data.schedules, shipments: data.shipments, runs, stops })
-    : []), [data, date, runs, stops]);
+    ? buildRouteGroups({ date, schedules: runType === 'delivery' ? [] : data.schedules, shipments: runType === 'delivery' ? [] : data.shipments, runs, stops })
+    : []), [data, date, runs, stops, runType]);
 
   const nameOf = (id: string | null | undefined) => driverLabel(id ? driverById.get(id) : null);
   const attendanceOf = (id: string) => {
@@ -110,13 +112,13 @@ export default function DispatchBoard({ date, onDateChange, onOpenRun, onBuild, 
         id: s.id,
         latitude: Number(s.latitude),
         longitude: Number(s.longitude),
-        title: `${s.stop_order}. ${shipment ? customerName(shipment) : s.address || 'Stop'}`,
+        title: `${s.stop_order}. ${shipment ? s.stop_type === 'delivery' ? deliveryCustomerName(shipment) : customerName(shipment) : s.address || 'Stop'}`,
         subtitle: [s.address, `${nameOf(liveRuns[index].driver_id)} · ${stopStatusOf(s.status).label}`].filter(Boolean).join(' · '),
         color: s.status === 'completed' ? '#94a3b8' : RUN_COLORS[index % RUN_COLORS.length],
         label: String(s.stop_order),
       }];
     });
-    const driverPins = positions.map((p) => ({
+    const driverPins = positions.filter(p => runs.some(r => r.driver_id === p.driver_id) || drivers.some(d => d.id === p.driver_id && (d.driver_type === runType || d.driver_type === 'both'))).map((p) => ({
       id: `driver-${p.driver_id}`,
       latitude: p.latitude,
       longitude: p.longitude,
@@ -196,6 +198,8 @@ export default function DispatchBoard({ date, onDateChange, onOpenRun, onBuild, 
 
   return (
     <div className="space-y-4">
+      <div className="flex gap-2">{(['pickup','delivery'] as const).map(type => <Button key={type} variant={runType === type ? 'default' : 'outline'} onClick={() => {setRunType(type);setPickerType(type);}}>{type === 'pickup' ? 'Collection runs' : 'Zimbabwe delivery runs'}</Button>)}</div>
+      {runType === 'delivery' ? <p>Plan routes for goods that have arrived in Zimbabwe, using their recipient addresses.</p> : null}
       <TabHeader
         title="Runs & Dispatch"
         description="Live drivers, the day's runs and every route with bookings. Runs made here appear on the driver's dashboard."
@@ -204,10 +208,10 @@ export default function DispatchBoard({ date, onDateChange, onOpenRun, onBuild, 
             <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
               <RefreshCcw className={cn('mr-2 h-4 w-4', loading && 'animate-spin')} />Refresh
             </Button>
-            <Button variant="outline" size="sm" onClick={onOpenGroups}>
+            <Button variant="outline" size="sm" disabled={runType === 'delivery'} onClick={onOpenGroups}>
               <Layers className="mr-2 h-4 w-4" />Collection groups
             </Button>
-            <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" onClick={() => onBuild(date)}>
+            <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" onClick={() => onBuild(date,runType)}>
               <PlusCircle className="mr-2 h-4 w-4" />Create run by hand
             </Button>
           </>
@@ -423,7 +427,7 @@ export default function DispatchBoard({ date, onDateChange, onOpenRun, onBuild, 
                       size="sm" variant={group.run ? 'outline' : 'default'}
                       className={cn('h-8 text-xs', !group.run && 'bg-emerald-600 hover:bg-emerald-700')}
                       disabled={busyRoute === group.route}
-                      onClick={() => { setPickerType(group.run?.run_type || 'pickup'); setPickerFor(group); }}
+                      onClick={() => { setPickerType(runType); setPickerFor(group); }}
                     >
                       {busyRoute === group.route ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : group.run ? 'Reassign' : 'Assign'}
                     </Button>
@@ -445,7 +449,7 @@ export default function DispatchBoard({ date, onDateChange, onOpenRun, onBuild, 
         onPick={(driver) => pickerFor && void assign(pickerFor, driver)}
         header={pickerFor && !pickerFor.run ? (
           <div className="grid grid-cols-2 gap-2">
-            {(['pickup', 'delivery'] as const).map((type) => (
+            {([runType] as const).map((type) => (
               <Button
                 key={type} size="sm" variant={pickerType === type ? 'default' : 'outline'}
                 className={cn('capitalize', pickerType === type && 'bg-emerald-600 hover:bg-emerald-700')}

@@ -1,0 +1,9 @@
+import { useEffect, useState } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { windowLabel } from '@/lib/dispatchCore';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+export default function CollectionWindowDialog({shipmentId,onClose}:{shipmentId:string|null;onClose:()=>void}) {
+  const [slot,setSlot]=useState<any>(null),[collection,setCollection]=useState<any>({}),[error,setError]=useState(''),[loading,setLoading]=useState(false);
+  useEffect(()=>{if(!shipmentId)return;let active=true;setLoading(true);setError('');(async()=>{const [s,r]=await Promise.all([(supabase as any).from('collection_slots').select('*').eq('shipment_id',shipmentId).maybeSingle(),supabase.from('shipments').select('metadata').eq('id',shipmentId).single()]);if(!active)return;if(s.error||r.error)setError('Collection details could not be loaded. Please try again.');else{setSlot(s.data);setCollection((r.data?.metadata as any)?.collection||{});}setLoading(false);})();return()=>{active=false;};},[shipmentId]);
+  return <Dialog open={Boolean(shipmentId)} onOpenChange={open=>!open&&onClose()}><DialogContent><DialogHeader><DialogTitle>Collection details</DialogTitle><DialogDescription>The team plans collection times for your route.</DialogDescription></DialogHeader>{loading?<p>Loading…</p>:error?<p role="alert">{error}</p>:<div className="space-y-3"><p className="font-semibold">{collection.route||'Route being arranged'}</p><p>{collection.date||'Date to be confirmed'}</p><p>{slot?.dispatch_start&&slot.dispatch_end?`Planned window: ${windowLabel(slot.dispatch_start,slot.dispatch_end)}`:'Your collection window will be shared after the route is planned.'}</p><p className="text-sm text-muted-foreground">Please be available on your selected date. Contact the team if you need to change it.</p></div>}</DialogContent></Dialog>;
+}

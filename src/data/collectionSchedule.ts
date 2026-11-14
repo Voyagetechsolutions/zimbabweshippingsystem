@@ -21,5 +21,3 @@ export async function addAreaToRoute(routeName:string,area:string){const row=col
 export async function removeAreaFromRoute(routeName:string,area:string){const row=collectionSchedules.find((item)=>item.route===routeName);if(!row)return false;const areas=row.areas.filter((item)=>item!==area);const{error}=await supabase.from('collection_schedules').update({areas,updated_at:new Date().toISOString()}).eq('route',routeName);if(error)return false;row.areas=areas;return true;}
 export function getRoutesByCountry(country:string){return collectionSchedules.filter((row)=>row.country===country).map((row)=>row.route)}
 export function getIrelandCities(){return [...new Set(collectionSchedules.filter((row)=>row.country==='Ireland').flatMap((row)=>row.areas))].sort()}
-export function getRouteForIrelandCity(city:string){const wanted=city.trim().toUpperCase();return collectionSchedules.find((row)=>row.country==='Ireland'&&row.areas.some((area)=>area.toUpperCase()===wanted))?.route||null}
-export function getDateForIrelandCity(city:string){const route=getRouteForIrelandCity(city);return route?getDateByRoute(route):null}

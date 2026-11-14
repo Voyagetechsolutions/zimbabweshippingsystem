@@ -1,3 +1,4 @@
+import CollectionGroupStatus from '../../components/CollectionGroupStatus';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
@@ -36,15 +37,16 @@ export default function CollectionGroupsScreen({ navigation }: any) {
   const [drivers, setDrivers] = useState<CollectionDriver[]>([]);
   const [driversLoading, setDriversLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [includeDone,setIncludeDone]=useState(false);
 
   const load = useCallback(async () => {
     try {
       setError(null);
-      setRows(await loadCollectionRuns());
+      setRows(await loadCollectionRuns(includeDone));
     } catch (e: any) {
       setError(e?.message || 'Could not load collection groups.');
     }
-  }, []);
+  }, [includeDone]);
 
   useEffect(() => { (async () => { await load(); setLoading(false); })(); }, [load]);
 
@@ -123,6 +125,7 @@ export default function CollectionGroupsScreen({ navigation }: any) {
           {runs.length} route{runs.length === 1 ? '' : 's'} · {totalWaiting} collection{totalWaiting === 1 ? '' : 's'} waiting
         </Text>
 
+        <Pressable accessibilityRole="button" onPress={()=>setIncludeDone(v=>!v)}><Text style={{color:colors.primary,paddingVertical:12}}>{includeDone?'Hide finished groups':'Include finished groups'}</Text></Pressable>
         {error ? <ErrorState message={error} onRetry={load} /> : null}
 
         {runs.length === 0 && !error ? (
@@ -139,6 +142,7 @@ export default function CollectionGroupsScreen({ navigation }: any) {
           const soon = days != null && days >= 0 && days <= 2;
           return (
             <View key={run.run_id!} style={styles.card}>
+              <CollectionGroupStatus runId={run.run_id!} onUpdated={()=>void load()}/>
               <View style={styles.cardTop}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.route}>{run.route}</Text>

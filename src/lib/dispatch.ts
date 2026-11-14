@@ -1,3 +1,4 @@
+import { readyForZimbabweDelivery } from '@/utils/runPlanning';
 import { supabase } from '@/integrations/supabase/client';
 import {
   addressOf, customerName, planRouteStops,
@@ -31,7 +32,7 @@ const DRIVER_FILTER = 'role.eq.driver,role.eq.admin,role.eq.logistics,is_admin.e
 const RUN_COLUMNS = 'id,driver_id,status,run_date,run_type,route_name,vehicle_label,scheduled_start,scheduled_end,started_at,completed_at';
 const SHIPMENT_COLUMNS = 'id,tracking_number,customer_reference,status,collection_status,collection_schedule_id,collection_run_id,pickup_latitude,pickup_longitude,created_at,metadata';
 const SLOT_COLUMNS = 'shipment_id,user_id,collection_date,route,requested_start,requested_end,requested_flexible,requested_at,'
-  + 'dispatch_start,dispatch_end,dispatch_set_at,change_reason,customer_informed_at,customer_informed_via,reminder_sent_at';
+  + 'dispatch_start,dispatch_end,dispatch_set_at,change_reason,customer_accepted_at,customer_informed_at,customer_informed_via,reminder_sent_at';
 
 export async function loadDrivers(): Promise<DispatchDriver[]> {
   const { data, error } = await db.from('profiles').select(DRIVER_COLUMNS).or(DRIVER_FILTER).order('full_name');
@@ -118,7 +119,7 @@ export async function assignRoute(route: string, date: string, driverId: string,
 /** Hand a route's run to someone else, then pick up anything booked since. */
 export async function reassignRoute(runId: string, route: string, date: string, driverId: string, runType: 'pickup' | 'delivery') {
   const moved = await reassignRunDriver(runId, driverId);
-  const topUp = await assignRoute(route, date, driverId, runType).catch(() => null);
+  const topUp = runType === 'delivery' ? null : await assignRoute(route, date, driverId, runType).catch(() => null);
   return { ...moved, added: topUp?.added ?? 0 };
 }
 
@@ -287,13 +288,13 @@ export type BuilderData = {
 
 const PENDING = ['booking confirmed', 'confirmed', 'pending'];
 
-export async function loadBuilderData(input: { date: string; runId?: string | null; collectionRunId?: string | null }): Promise<BuilderData> {
+export async function loadBuilderData(input: { date: string; runType?: 'pickup' | 'delivery'; runId?: string | null; collectionRunId?: string | null }): Promise<BuilderData> {
   const [shipmentResult, scheduleResult, drivers, openResult, dayRuns, editRun] = await Promise.all([
     db.from('shipments').select(SHIPMENT_COLUMNS).is('deleted_at', null).order('created_at', { ascending: false }).limit(1000),
     db.from('collection_schedules').select('id,route,country,pickup_date').limit(300),
     loadDrivers(),
     db.from('driver_run_stops').select('id,run_id,shipment_id,status,time_window_start,time_window_end')
-      .eq('stop_type', 'collection').in('status', ['planned', 'en_route', 'arrived']).limit(5000),
+      .eq('stop_type', input.runType === 'delivery' ? 'delivery' : 'collection').in('status', ['planned', 'en_route', 'arrived']).limit(5000),
     db.from('driver_runs').select(RUN_COLUMNS).eq('run_date', input.date),
     input.runId ? db.from('driver_runs').select(RUN_COLUMNS).eq('id', input.runId).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ]);
@@ -305,9 +306,7 @@ export async function loadBuilderData(input: { date: string; runId?: string | nu
   // `collection_status` is stale across this data, so the booking status is
   // what decides whether something is still route material.
   const all = (shipmentResult.data as BoardShipment[]) || [];
-  let shipments = all
-    .filter((s) => String(s.collection_status || 'Awaiting Collection') !== 'Collected')
-    .filter((s) => PENDING.includes(String(s.status || '').toLowerCase()));
+  let shipments = all.filter(s => input.runType === 'delivery' ? readyForZimbabweDelivery(s) : String(s.collection_status || 'Awaiting Collection') !== 'Collected' && PENDING.includes(String(s.status || '').toLowerCase()));
   if (input.collectionRunId) shipments = shipments.filter((s) => s.collection_run_id === input.collectionRunId);
 
   const openStops: OpenStop[] = ((openResult.data as any[]) || []).map((row) => ({
@@ -341,7 +340,7 @@ export async function loadBuilderData(input: { date: string; runId?: string | nu
   });
   extra.forEach((r) => knownRuns.set(r.id, r));
 
-  const slots = await loadSlots(shipments.map((s) => s.id)).catch(() => ({}));
+  const slots = input.runType === 'delivery' ? {} : await loadSlots(shipments.map((s) => s.id)).catch(() => ({}));
   return {
     shipments,
     schedules: scheduleResult.error ? [] : ((scheduleResult.data as ScheduleRow[]) || []),
@@ -374,6 +373,7 @@ export type SaveRouteResult = {
  * stops just added to it.
  */
 export async function saveRoute(input: {
+  runType?: 'pickup' | 'delivery';
   date: string;
   driverId: string;
   routeName: string;
@@ -384,6 +384,14 @@ export async function saveRoute(input: {
   data: BuilderData;
 }): Promise<SaveRouteResult> {
   const { date, driverId, picks, data } = input;
+  if (input.runType === 'delivery') {
+    const own = data.openStops.filter(s => s.runId === data.run?.id);
+    const selected = Object.keys(picks);
+    const result = await db.rpc('admin_plan_delivery_run', {p_driver_id:driverId,p_date:date,p_route:input.routeName.trim(),p_shipment_ids:selected,p_run_id:data.run?.id || null,p_replace:!!data.run});
+    if (result.error) throw failure(result.error,'Could not plan delivery run.');
+    return {runId:result.data,added:selected.filter(id => !own.some(s => s.shipmentId === id)).length,removed:own.filter(s => !selected.includes(s.shipmentId)).length,transferred:0,windowsChanged:0,blocked:[],movedCustomers:[],warnings:[]};
+  }
+  if (data.run?.run_type === 'delivery' || data.runs.some(r => r.driver_id === driverId && r.run_date === date && r.run_type === 'delivery')) throw new Error('Choose a collection driver or another date. This driver already has a delivery run.');
   const routeName = input.routeName.trim();
   const editing = data.run;
   const existing = editing || data.runs.find((r) => r.driver_id === driverId && r.run_date === date) || null;

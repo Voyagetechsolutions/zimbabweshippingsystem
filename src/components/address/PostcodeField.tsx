@@ -1,3 +1,4 @@
+import { BookingFieldError } from '@/components/booking/BookingFeedback';
 import React, { useEffect, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,6 +25,7 @@ interface PostcodeFieldProps {
   label?: string;
   id?: string;
   hint?: string;
+  validationMessage?: string;
 }
 
 /**
@@ -40,6 +42,7 @@ const PostcodeField: React.FC<PostcodeFieldProps> = ({
   label = 'Postcode',
   id = 'postcode',
   hint,
+  validationMessage,
 }) => {
   const [options, setOptions] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
@@ -110,6 +113,8 @@ const PostcodeField: React.FC<PostcodeFieldProps> = ({
       <div className="relative">
         <Input
           id={id}
+          aria-invalid={Boolean(validationMessage)}
+          aria-describedby={validationMessage ? `${id}-error` : undefined}
           autoComplete="postal-code"
           placeholder="e.g. LU1 3XX"
           value={value}
@@ -125,6 +130,7 @@ const PostcodeField: React.FC<PostcodeFieldProps> = ({
         )}
       </div>
 
+      <BookingFieldError id={id} message={validationMessage} />
       {showList && (
         <ul className="absolute z-30 mt-1 w-full max-h-56 overflow-auto rounded-md border bg-white dark:bg-gray-800 dark:border-gray-700 shadow-lg">
           {options.map((option) => (

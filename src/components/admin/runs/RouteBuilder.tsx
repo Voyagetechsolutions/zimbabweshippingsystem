@@ -1,3 +1,4 @@
+import { deliveryCustomerName, deliveryDestination, deliveryRecipient } from '@/utils/runPlanning';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, CheckSquare, Clock, Infinity as Flexible, Loader2, Save, Search, Square,
@@ -14,8 +15,8 @@ import { ConfirmDialog } from './DispatchDialogs';
 import { StatusPill, WindowFields } from './runsUi';
 import { loadBuilderData, saveRoute, type BuilderData } from '@/lib/dispatch';
 import {
-  addressOf, countryOf, customerName, dayLabel, driverLabel, hhmm, longDayLabel, overridesCustomer,
-  planRouteStops, requestedLabel, routeOf, runStatusOf, shipmentReference, stampToTime, stopStatusOf,
+  addressOf as collectionAddressOf, countryOf as collectionCountryOf, customerName as collectionCustomerName, dayLabel, driverLabel, hhmm, longDayLabel, overridesCustomer,
+  planRouteStops, requestedLabel, routeOf as collectionRouteOf, runStatusOf, shipmentReference, stampToTime, stopStatusOf,
   windowProblem, type WindowPick,
 } from '@/lib/dispatchCore';
 
@@ -32,14 +33,20 @@ const COUNTRIES = ['All', 'United Kingdom', 'Ireland'] as const;
 type Country = typeof COUNTRIES[number];
 const LIST_LIMIT = 150;
 
-export default function RouteBuilder({ date, runId, collectionRunId, routeName: initialRoute, onBack, onSaved }: {
+export default function RouteBuilder({ runType = 'pickup', date, runId, collectionRunId, routeName: initialRoute, onBack, onSaved }: {
   date: string;
+  runType?: 'pickup' | 'delivery';
   runId?: string | null;
   collectionRunId?: string | null;
   routeName?: string | null;
   onBack: () => void;
   onSaved: (runId: string, editing: boolean) => void;
 }) {
+  const delivery = runType === 'delivery';
+  const customerName = (s: any) => delivery ? deliveryCustomerName(s || {}) : collectionCustomerName(s);
+  const addressOf = (s: any) => delivery ? deliveryDestination(s || {}) : collectionAddressOf(s);
+  const countryOf = (s: any) => delivery ? 'Zimbabwe' : collectionCountryOf(s);
+  const routeOf = (s: any) => delivery ? String(s?.metadata?.delivery?.route || deliveryRecipient(s || {}).city || '') : collectionRouteOf(s);
   const { user } = useAuth();
   const { toast } = useToast();
   const editing = Boolean(runId);
@@ -61,7 +68,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const next = await loadBuilderData({ date: runDate, runId, collectionRunId });
+      const next = await loadBuilderData({ date: runDate, runId, collectionRunId, runType });
       setData(next);
       setError(null);
       if (next.run && !seeded.current) {
@@ -84,7 +91,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
     } finally {
       setLoading(false);
     }
-  }, [runDate, runId, collectionRunId]);
+  }, [runDate, runId, collectionRunId, runType]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -96,7 +103,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
 
   const routeOptions = useMemo(() => {
     const names = new Set<string>();
-    for (const s of data?.schedules || []) if (s.route) names.add(s.route.trim());
+    for (const s of delivery ? [] : data?.schedules || []) if (s.route) names.add(s.route.trim());
     for (const s of data?.shipments || []) { const r = routeOf(s); if (r && r !== 'To be assigned') names.add(r); }
     return [...names].sort();
   }, [data]);
@@ -188,7 +195,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
     setSaving(true);
     try {
       const result = await saveRoute({
-        date: runDate, driverId, routeName, picks, reason, createdBy: user?.id ?? null, collectionRunId, data,
+        runType, date: runDate, driverId, routeName, picks, reason, createdBy: user?.id ?? null, collectionRunId, data,
       });
       const summary = [
         result.added ? `${result.added} added` : '',
@@ -219,7 +226,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
     }
   };
 
-  const title = editing ? `Edit ${data?.run?.route_name || 'run'}` : initialRoute || 'Create a run by hand';
+  const title = editing ? `Edit ${data?.run?.route_name || 'run'}` : initialRoute || (delivery ? 'Create a Zimbabwe delivery run' : 'Create a collection run');
 
   return (
     <div className="space-y-4">
@@ -228,7 +235,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
         <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Dispatch</p>
         <h2 className="text-lg font-bold">{title}</h2>
         <p className="text-sm text-muted-foreground">
-          {longDayLabel(runDate)} · {editing ? 'tick to add, untick a planned stop to take it off' : collectionRunId ? 'this collection group only' : 'all open collections'}
+          {longDayLabel(runDate)} · {editing ? 'tick to add, untick a planned stop to take it off' : collectionRunId ? 'this collection group only' : delivery ? 'goods ready in Zimbabwe' : 'all open collections'}
         </p>
       </div>
 
@@ -249,7 +256,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
               <Input className="h-9 pl-8" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Customer, reference, address or route" />
             </div>
             <div className="flex rounded-md border p-0.5">
-              {COUNTRIES.map((option) => (
+              {(delivery ? ['All'] as const : COUNTRIES).map((option) => (
                 <button
                   key={option} type="button" onClick={() => setCountry(option)}
                   className={cn('rounded px-2.5 py-1 text-xs font-semibold', country === option ? 'bg-emerald-700 text-white' : 'text-muted-foreground')}
@@ -266,12 +273,12 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
 
           {loading && !data ? (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading open collections…
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading {delivery ? 'Zimbabwe deliveries' : 'open collections'}…
             </div>
           ) : matching.length === 0 ? (
             <div className="rounded-lg border border-dashed p-8 text-center">
-              <p className="text-sm font-medium">No open collections</p>
-              <p className="mt-1 text-xs text-muted-foreground">Nothing matching this filter is waiting to be collected.</p>
+              <p className="text-sm font-medium">{delivery ? 'No goods ready in Zimbabwe' : 'No open collections'}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{delivery ? 'No goods matching this filter have been recorded as ready in Zimbabwe.' : 'Nothing matching this filter is waiting to be collected.'}</p>
             </div>
           ) : (
             <>
@@ -315,7 +322,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
                         <p className="text-xs text-muted-foreground">{addressOf(s) || 'No address recorded'}</p>
                         <p className={cn('mt-1 flex items-center gap-1 text-xs font-semibold', asked || slot?.requested_flexible ? 'text-emerald-700' : 'text-muted-foreground')}>
                           {slot?.requested_flexible ? <Flexible className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
-                          {slot?.requested_at ? `Customer asked for ${requestedLabel(slot)}` : 'No time chosen yet'}
+                          {slot?.requested_at ? `Customer asked for ${requestedLabel(slot)}` : delivery ? 'Zimbabwe delivery' : 'No time chosen yet'}
                         </p>
                         {otherRun && !underWayElsewhere && pick ? (
                           <p className="mt-1 text-xs font-medium text-blue-700">Saving moves this stop off {driverLabel(driverById.get(otherRun.driver_id))}'s run.</p>
@@ -329,7 +336,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
                     </button>
                     {pick ? (
                       <div className="mt-3 border-t pt-3 pl-8">
-                        <WindowFields value={pick} slot={slot} onChange={(value) => setPicks((current) => ({ ...current, [s.id]: value }))} />
+                        {!delivery ? <WindowFields value={pick} slot={slot} onChange={(value) => setPicks((current) => ({ ...current, [s.id]: value }))} /> : <p className="text-xs">Deliver to this recipient in Zimbabwe.</p>}
                       </div>
                     ) : null}
                   </div>
@@ -372,9 +379,9 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
                     </p>
                   ) : (
                     <div className="max-h-64 divide-y overflow-y-auto rounded-md border">
-                      {(data?.drivers || []).filter((d) => d.staff_active !== false).length === 0 ? (
+                      {(data?.drivers || []).filter((d) => d.staff_active !== false && !d.on_leave && (!d.driver_type || d.driver_type === 'both' || d.driver_type === runType || d.is_admin || ['admin','logistics'].includes(d.role || ''))).length === 0 ? (
                         <p className="p-3 text-xs text-muted-foreground">No driver accounts found.</p>
-                      ) : (data?.drivers || []).filter((d) => d.staff_active !== false).map((d) => {
+                      ) : (data?.drivers || []).filter((d) => d.staff_active !== false && !d.on_leave && (!d.driver_type || d.driver_type === 'both' || d.driver_type === runType || d.is_admin || ['admin','logistics'].includes(d.role || ''))).map((d) => {
                         const existing = (data?.runs || []).find((r) => r.driver_id === d.id && r.run_date === runDate);
                         return (
                           <button
@@ -397,7 +404,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
                   )}
                   {!editing && targetRun ? (
                     <p className="text-xs text-blue-700">
-                      One run per driver per day: these collections will be added to their existing {targetRun.route_name || ''} run
+                      One run per driver per day: these {delivery ? 'deliveries' : 'collections'} will be added to their existing {targetRun.route_name || ''} run
                       {['cancelled', 'completed'].includes(targetRun.status) ? `, which is ${targetRun.status} and will be reopened` : ''}.
                     </p>
                   ) : null}
@@ -414,7 +421,7 @@ export default function RouteBuilder({ date, runId, collectionRunId, routeName: 
 
             <Card>
               <CardContent className="space-y-2 p-4 text-sm">
-                <p className="font-semibold">{pickIds.length} collection{pickIds.length === 1 ? '' : 's'} ticked</p>
+                <p className="font-semibold">{pickIds.length} {delivery ? 'delivery' : 'collection'}{pickIds.length === 1 ? '' : 's'} ticked</p>
                 {plan ? (
                   <ul className="space-y-0.5 text-xs text-muted-foreground">
                     {plan.inserts.length ? <li>{plan.inserts.length} to add</li> : null}

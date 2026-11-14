@@ -184,7 +184,7 @@ const PaymentSuccess = () => {
                     )}
                     {receiptData.payment_method === 'goods_arriving' && (
                       <p className="mt-2 text-sm text-blue-700 dark:text-blue-300">
-                        You'll pay when your goods arrive in Zimbabwe{business.fees.payOnArrivalPremiumPercent?` (${business.fees.payOnArrivalPremiumPercent}% premium included)`:''}.
+                        For totals of £1,000 / €1,000 or more, pay 50% on collection and the balance within 30 days of collection. Below that amount, full payment is required on collection.
                       </p>
                     )}
                     {receiptData.payment_method === 'cash_on_collection' && (

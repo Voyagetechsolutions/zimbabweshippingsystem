@@ -1,5 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { Linking, View, Text, StyleSheet } from 'react-native';
+import { Linking, Platform, View, Text, StyleSheet } from 'react-native';
+import Constants from 'expo-constants';
+import { canRenderNativeMap } from '../lib/nativeMapAvailability';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, spacing } from '../theme';
 import type { RunMapProps, RunMapStop } from './RunMap';
@@ -81,7 +83,10 @@ export default function RunMap({ stops, polylines = [], onStopPress, height = 22
   }, [stops.length, focusStop?.id, focusStop?.latitude, focusStop?.longitude]);
 
   if (!stops.length && !polylines.length) return <FallbackCard count={0} />;
-  if (!MapView) return <FallbackCard count={stops.length} />;
+  // Missing Android manifest credentials cause a Java exception, outside React
+  // error boundaries. Never mount the native view in an unconfigured build.
+  if (!MapView || !canRenderNativeMap(Platform.OS, Constants.expoConfig?.extra?.androidMapsConfigured,
+    Constants.appOwnership === 'expo')) return <FallbackCard count={stops.length} />;
 
   const remaining = stops.filter((stop) => !stop.done && stop.kind !== 'driver').length;
   const includesDrivers = stops.some((stop) => stop.kind === 'driver');

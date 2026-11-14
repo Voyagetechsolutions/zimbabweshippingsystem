@@ -122,17 +122,17 @@ const ConfirmBooking = () => {
     if (paymentMethod === 'standard-payment') {
       return {
         displayName: 'Standard Payment',
-        instructions: `Please contact the accounts office on ${business.company.accountsPhone || ''} for bank details. Reference: tracking number (${trackingNumber}), initials, and surname.`
+        instructions: `Before each payment, confirm the payment details with the accounts office on ${business.company.accountsPhone || ''} for bank details. Reference: tracking number (${trackingNumber}), initials, and surname.`
       };
     } else if (paymentMethod === 'cash-on-collection') {
       return {
         displayName: 'Pay Full on Collection',
-        instructions: "Please make payment via bank transfer or have cash on the collection date."
+        instructions: "Please confirm the payment details with Accounts before each payment."
       };
     } else if (paymentMethod === 'pay-on-arrival') {
       return {
-        displayName: `Pay on Arrival (${business.fees.payOnArrivalPremiumPercent}% Premium)`,
-        instructions: "Payment will be required when goods arrive in Zimbabwe."
+        displayName: 'Pay on Arrival',
+        instructions: "For totals of £1,000 / €1,000 or more, 50% is required on collection and the balance within 30 days of collection. Below that amount, full payment is required on collection."
       };
     } else if (paymentMethod === 'standard' && paymentData?.payLaterMethod === 'payLater') {
       return {
@@ -143,7 +143,7 @@ const ConfirmBooking = () => {
     
     return {
       displayName: 'Standard Payment',
-      instructions: `Please contact the accounts office on ${business.company.accountsPhone || ''} for bank details. Reference: tracking number (${trackingNumber}), initials, and surname.`
+      instructions: `Before each payment, confirm the payment details with the accounts office on ${business.company.accountsPhone || ''} for bank details. Reference: tracking number (${trackingNumber}), initials, and surname.`
     };
   };
   

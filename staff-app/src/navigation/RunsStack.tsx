@@ -1,4 +1,5 @@
 import React from 'react';
+import MissedCollectionsScreen from '../screens/admin/MissedCollectionsScreen';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import DriverRunsScreen from '../screens/admin/DriverRunsScreen';
 import RunDetailScreen from '../screens/admin/RunDetailScreen';
@@ -19,6 +20,7 @@ export default function RunsStack() {
       }}
     >
       <Stack.Screen name="DriverRuns" component={DriverRunsScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="MissedCollections" component={MissedCollectionsScreen} options={{ title: 'Reschedule collections' }} />
       <Stack.Screen name="RunDetail" component={RunDetailScreen} options={{ title: 'Run Details' }} />
       <Stack.Screen name="CollectionGroups" component={CollectionGroupsScreen} options={{ headerShown: false }} />
       <Stack.Screen name="BuildRoute" component={DispatchRouteBuilderScreen} options={{ headerShown: false }} />

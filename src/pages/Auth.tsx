@@ -1,17 +1,18 @@
 
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth } from '@/contexts/AuthContext';
+import { authNext, authTab, PASSWORD_HELP, validNewPassword } from '@/utils/authNavigation';
+import { BookingNotice } from '@/components/booking/BookingFeedback';
 import Logo from '@/components/Logo';
 import { Mail, Lock, User, AlertCircle, ArrowLeft, Eye, EyeOff} from 'lucide-react';
 import { generateCSRFToken, validateCSRFToken } from '@/utils/csrf';
-import { getClientIP, handleAuthError } from '@/utils/securityUtils';
+
 
 const Auth = () => {
   const [email, setEmail] = useState('');
@@ -19,87 +20,73 @@ const Auth = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState('login');
+  const location = useLocation();
+  const [activeTab, setActiveTab] = useState(() => authTab(location.search));
+  const [feedback, setFeedback] = useState('');
+  const destination = authNext(location.search);
   const [csrfToken, setCsrfToken] = useState('');
-  const [ipAddress, setIpAddress] = useState<string | null>(null);
-  const { toast } = useToast();
-  const navigate = useNavigate();
-  const { session, signIn } = useAuth();
 
-  // Generate CSRF token and fetch client IP
-  useEffect(() => {
-    setCsrfToken(generateCSRFToken());
-    const fetchIP = async () => {
-      const ip = await getClientIP();
-      setIpAddress(ip);
-    };
-    fetchIP();
-  }, []);
+  const navigate = useNavigate();
+  const { session } = useAuth();
+
+  useEffect(() => { setCsrfToken(generateCSRFToken()); }, []);
+  useEffect(() => { setActiveTab(authTab(location.search)); setFeedback(''); }, [location.search]);
+  const changeTab = (tab: string) => { setActiveTab(tab as 'login' | 'register'); setFeedback(''); };
+  const showError = (message: string, field?: string) => {
+    setFeedback(message);
+    if (field) document.getElementById(field)?.focus();
+  };
+  const authFailure = (error: any) => {
+    const message = String(error?.message || '');
+    if (/invalid login credentials/i.test(message)) return 'Sign-in: the email or password is incorrect. Check both, or use Forgot Password.';
+    if (/email not confirmed/i.test(message)) return 'Email verification: open the confirmation email and verify your address before signing in.';
+    if (/rate|too many/i.test(message)) return 'Too many attempts: wait a few minutes, then try again.';
+    if (/password/i.test(message)) return `Password: ${PASSWORD_HELP}`;
+    return 'We could not complete this request. Check your connection and try again. If it continues, contact us for help.';
+  };
 
   // Redirect user if they are already authenticated
   useEffect(() => {
     if (session) {
-      navigate('/dashboard');
+      navigate(destination, { replace: true });
     }
-  }, [session, navigate]);
+  }, [session, navigate, destination]);
 
   // Handle signup process
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!email || !password || !fullName) {
-      toast({
-        title: 'Missing Information',
-        description: 'Please fill in all fields to sign up.',
-        variant: 'destructive',
-      });
-      return;
-    }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      toast({
-        title: 'Invalid Email',
-        description: 'Please enter a valid email address.',
-        variant: 'destructive',
-      });
-      return;
-    }
-
-    /*if (password.length < 8) {
-      toast({
-        title: 'Weak Password',
-        description: 'Password must be at least 8 characters long.',
-        variant: 'destructive',
-      });
-      return;
-    }*/
+    if (loading) return;
+    if (!fullName.trim()) return showError('Full name: enter your name to create your account.', 'fullName');
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return showError('Email address: enter a complete address, e.g. name@example.com.', 'register-email');
+    if (!validNewPassword(password)) return showError(`Password: ${PASSWORD_HELP}`, 'register-password');
+    setFeedback('');
 
     try {
       setLoading(true);
-      
+
       // Sign-up user in Supabase - use default Supabase email service
       const { data, error } = await supabase.auth.signUp({
-        email,
+        email: email.trim(),
         password,
         options: {
           data: {
-            full_name: fullName,
-            ip_address: ipAddress,
+            full_name: fullName.trim(),
           },
-          emailRedirectTo: window.location.origin + '/auth/callback',
+          emailRedirectTo: `${window.location.origin}/auth/callback?${new URLSearchParams({ next: destination })}`,
         },
       });
 
       if (error) throw error;
 
-      toast({
-        title: 'Registration Successful',
-        description: 'Please check your email to verify your account.',
-      });
-      setActiveTab('login');
+      if (data.session) navigate(destination, { replace: true });
+      else {
+        setActiveTab('login');
+        setPassword('');
+        setFeedback('Check your email: open the confirmation link to finish creating your account. If you already have an account, sign in or use Forgot Password.');
+      }
     } catch (error: any) {
-      handleAuthError(error, toast);
+      showError(authFailure(error));
     } finally {
       setLoading(false);
     }
@@ -114,42 +101,24 @@ const Auth = () => {
       const newToken = generateCSRFToken();
       setCsrfToken(newToken);
 
-      toast({
-        title: 'Security Error',
-        description: 'Please try submitting the form again.',
-        variant: 'destructive',
-      });
+      showError('Your sign-in form expired. Please select Sign In again.');
       return;
     }
 
-    if (!email || !password) {
-      toast({
-        title: 'Missing Information',
-        description: 'Please enter both email and password.',
-        variant: 'destructive',
-      });
-      return;
-    }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      toast({
-        title: 'Invalid Email',
-        description: 'Please enter a valid email address.',
-        variant: 'destructive',
-      });
-      return;
-    }
+    if (loading) return;
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return showError('Email address: enter a complete address, e.g. name@example.com.', 'email');
+    if (!password) return showError('Password: enter your password, or use Forgot Password.', 'password');
+    setFeedback('');
 
     try {
       setLoading(true);
-      const { error } = await signIn(email, password);
+      const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
 
       if (error) throw error;
 
-      // Navigation handled in useEffect after login
+      navigate(destination, { replace: true });
     } catch (error: any) {
-      handleAuthError(error, toast);
+      showError(authFailure(error));
     } finally {
       setLoading(false);
     }
@@ -157,29 +126,21 @@ const Auth = () => {
 
   // Handle password reset
   const handlePasswordReset = async () => {
-    if (!email) {
-      toast({
-        title: 'Email Required',
-        description: 'Please enter your email address to reset your password.',
-        variant: 'destructive',
-      });
-      return;
-    }
+    if (loading) return;
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return showError('Password reset: enter your email address above, then select Forgot Password.', 'email');
+    setFeedback('');
 
     try {
       setLoading(true);
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
         redirectTo: window.location.origin + '/reset-password',
       });
 
       if (error) throw error;
 
-      toast({
-        title: 'Password Reset Email Sent',
-        description: 'Check your email for a password reset link.',
-      });
+      setFeedback('Check your email: if an account exists for this address, you will receive a password-reset link. Open it in this browser.');
     } catch (error: any) {
-      handleAuthError(error, toast);
+      showError(authFailure(error));
     } finally {
       setLoading(false);
     }
@@ -203,7 +164,8 @@ const Auth = () => {
         </div>
 
         <div className="bg-white dark:bg-gray-800 p-8 rounded-lg shadow-md border border-gray-200 dark:border-gray-700">
-          <Tabs defaultValue={activeTab} onValueChange={setActiveTab} className="w-full">
+          <BookingNotice message={feedback} />
+          <Tabs value={activeTab} onValueChange={changeTab} className="w-full">
             <TabsList className="grid w-full grid-cols-2 mb-8">
               <TabsTrigger value="login">Login</TabsTrigger>
               <TabsTrigger value="register">Register</TabsTrigger>
@@ -222,7 +184,7 @@ const Auth = () => {
                       placeholder="name@example.com"
                       className="pl-10"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => { setEmail(e.target.value); setFeedback(''); }}
                       required
                       autoComplete="email"
                     />
@@ -232,9 +194,10 @@ const Auth = () => {
                 <div className="space-y-2">
                   <div className="flex justify-between">
                     <Label htmlFor="password">Password</Label>
-                    <button 
+                    <button
                       type="button"
                       onClick={handlePasswordReset}
+                      disabled={loading}
                       className="text-sm text-zim-green hover:underline"
                     >
                       Forgot Password?
@@ -248,12 +211,12 @@ const Auth = () => {
                       placeholder="••••••••"
                       className="pl-10"
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => { setPassword(e.target.value); setFeedback(''); }}
                       required
                       autoComplete="current-password"
                     />
-                    <button 
-                      type="button" 
+                    <button
+                      type="button"
                       onClick={togglePasswordVisibility}
                       className="absolute right-3 top-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
                       aria-label={showPassword ? "Hide password" : "Show password"}
@@ -281,7 +244,7 @@ const Auth = () => {
                       placeholder="John Doe"
                       className="pl-10"
                       value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
+                      onChange={(e) => { setFullName(e.target.value); setFeedback(''); }}
                       required
                       autoComplete="name"
                     />
@@ -298,7 +261,7 @@ const Auth = () => {
                       placeholder="name@example.com"
                       className="pl-10"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => { setEmail(e.target.value); setFeedback(''); }}
                       required
                       autoComplete="email"
                     />
@@ -315,12 +278,12 @@ const Auth = () => {
                       placeholder="••••••••"
                       className="pl-10"
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => { setPassword(e.target.value); setFeedback(''); }}
                       required
                       autoComplete="new-password"
                     />
-                    <button 
-                      type="button" 
+                    <button
+                      type="button"
                       onClick={togglePasswordVisibility}
                       className="absolute right-3 top-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
                       aria-label={showPassword ? "Hide password" : "Show password"}
@@ -343,9 +306,9 @@ const Auth = () => {
           {activeTab === 'login' && (
             <div className="text-center mt-4 text-sm text-gray-600 dark:text-gray-400">
               <p>Don't have an account?{' '}
-                <button 
-                  type="button" 
-                  onClick={() => setActiveTab('register')} 
+                <button
+                  type="button"
+                  onClick={() => changeTab('register')}
                   className="text-zim-green hover:underline"
                 >
                   Sign up
@@ -356,9 +319,9 @@ const Auth = () => {
           {activeTab === 'register' && (
             <div className="text-center mt-4 text-sm text-gray-600 dark:text-gray-400">
               <p>Already have an account?{' '}
-                <button 
-                  type="button" 
-                  onClick={() => setActiveTab('login')} 
+                <button
+                  type="button"
+                  onClick={() => changeTab('login')}
                   className="text-zim-green hover:underline"
                 >
                   Sign in

@@ -10,7 +10,7 @@ module.exports = {
     name: 'Zimbabwe Shipping Staff',
     slug: 'zimbabwe-shipping-staff',
     description: 'Secure operations, finance and driver tools for Zimbabwe Shipping staff.',
-    version: '1.1.5',
+    version: '1.1.16',
     orientation: 'portrait',
     icon: './assets/staff-icon-v2.png',
     userInterfaceStyle: 'light',
@@ -20,7 +20,9 @@ module.exports = {
       backgroundColor: '#03162f',
     },
     plugins: [
+      ['react-native-maps', { androidGoogleMapsApiKey: googleMapsApiKey }],
       'expo-font',
+      'expo-secure-store',
       'expo-sharing',
       'expo-status-bar',
       [
@@ -76,6 +78,7 @@ module.exports = {
     },
     owner: 'vtsapps2026',
     extra: {
+      androidMapsConfigured: Boolean(googleMapsApiKey),
       eas: {
         projectId: '2b720f8b-c079-497c-bcbe-003de4e27e89',
       },
