@@ -4,7 +4,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { supabase } from './supabase';
 
-export const supportsPhoneNotifications = Platform.OS !== 'web' && Constants.executionEnvironment !== 'storeClient';
+const configuredPush = Constants.expoConfig?.extra?.phonePush;
+export const supportsPhoneNotifications = Constants.executionEnvironment !== 'storeClient'
+  && (Platform.OS === 'ios' ? configuredPush?.ios === true : Platform.OS === 'android' && configuredPush?.android === true);
 const tokenKey = 'customer-phone-notification-token';
 let registration: Promise<boolean> | undefined;
 

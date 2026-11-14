@@ -23,13 +23,7 @@
           "microphonePermission": false
         }
       ],
-      "expo-web-browser",
-      [
-        "expo-notifications",
-        {
-          "defaultChannel": "customer-updates"
-        }
-      ]
+      "expo-web-browser"
     ],
     "ios": {
       "supportsTablet": false,
