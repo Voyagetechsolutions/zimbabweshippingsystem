@@ -3,6 +3,7 @@ import { supabase } from './supabase';
 import { Country, currencyFor, priceFor } from './catalogue';
 import type { BusinessConfig } from './businessConfig';
 import type { CustomerAddress } from './addresses';
+import { shippingDrumQuantity } from '../../../src/utils/cataloguePricing';
 
 // The booking is priced and created server-side (create_customer_booking):
 // catalogue prices, configured delivery-address fees, seals and any approved
@@ -64,7 +65,7 @@ export function draftLines(draft: BookingDraft, business: BusinessConfig, delive
   for (const item of business.catalogue) {
     if (!bookableCatalogueItem(item, draft.country)) continue; // seals have their own selector
     const qty = draft.items[item.id] || 0;
-    if (qty > 0) lines.push({ label: item.label, qty, unit: priceFor(item, draft.country) });
+    if (qty > 0) lines.push({ label: item.label, qty, unit: priceFor(item, draft.country, shippingDrumQuantity(draft.items)) });
   }
   if (draft.otherItems.trim()) lines.push({ label: draft.otherItems.trim(), qty: 1, unit: null });
   if (draft.quote) {

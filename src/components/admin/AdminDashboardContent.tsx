@@ -3,7 +3,7 @@ import CompanyActivity from './CompanyActivity';
 import {useNavigate} from 'react-router-dom';
 import { useSuperAdmin } from '@/hooks/useSuperAdmin';
 import CollectionReconciliation from './CollectionReconciliation';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import type { FC } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
@@ -145,6 +145,8 @@ const AdminDashboardInner = () => {
   const { toast } = useToast();
   const isMobile = useIsMobile();
   const { selectedCountry, setSelectedCountry } = useAdminCountry();
+  const currentCountry = useRef(selectedCountry);
+  currentCountry.current = selectedCountry;
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -253,10 +255,11 @@ const AdminDashboardInner = () => {
   const activeLabel = allItems.find((i) => i.value === activeTab)?.label ?? 'Dashboard';
 
   useEffect(() => {
+    setRecentShipments([]);
     fetchDashboardStats();
     fetchNotifications();
     fetchRecentShipments();
-  }, []);
+  }, [selectedCountry]);
 
   useEffect(() => {
     const db = supabase as any;
@@ -274,20 +277,21 @@ const AdminDashboardInner = () => {
   const fetchDashboardStats = async () => {
     setLoading(true);
     try {
-      const { data: shipments, error: shipmentError } = await supabase
-        .from('shipments')
-        .select('id, status');
+      const { data: shipments, error: shipmentError } = await (supabase.rpc as any)(
+        'admin_country_shipments', { p_country: selectedCountry },
+      ).select('id, status');
       if (shipmentError) throw shipmentError;
 
-      const { data: payments, error: paymentError } = await supabase
+      const { data: payments, error: paymentError } = shipments?.length ? await supabase
         .from('payments')
-        .select('amount, currency, payment_status');
+        .select('amount, currency, payment_status')
+        .in('shipment_id', shipments.map((shipment: { id: string }) => shipment.id))
+        : { data: [], error: null };
       if (paymentError) throw paymentError;
 
-      const { data: quotes, error: quotesError } = await supabase
-        .from('custom_quotes')
-        .select('id, status')
-        .eq('status', 'pending');
+      const { data: quotes, error: quotesError } = await (supabase.rpc as any)('staff_regional_workspace', {
+        p_view: 'quote', p_region: selectedCountry === 'Ireland' ? 'Ireland' : 'UK',
+      });
       if (quotesError) throw quotesError;
 
       const totalShipments = shipments?.length || 0;
@@ -310,13 +314,14 @@ const AdminDashboardInner = () => {
           {} as CurrencyTotals,
         );
 
+      if (currentCountry.current !== selectedCountry) return;
       setStats({
         totalShipments,
         pendingShipments,
         activeShipments,
         deliveredShipments,
         collectedRevenue,
-        pendingQuotes: quotes?.length || 0,
+        pendingQuotes: quotes?.filter((quote: { status: string }) => quote.status === 'pending').length || 0,
       });
     } catch (error) {
       console.error('Error fetching dashboard stats:', error);
@@ -347,13 +352,12 @@ const AdminDashboardInner = () => {
 
   const fetchRecentShipments = async () => {
     try {
-      const { data, error } = await supabase
-        .from('shipments')
+      const { data, error } = await (supabase.rpc as any)('admin_country_shipments', { p_country: selectedCountry })
         .select('id, tracking_number, status, created_at, metadata')
         .order('created_at', { ascending: false })
         .limit(5);
       if (error) throw error;
-      setRecentShipments((data as RecentShipment[]) || []);
+      if (currentCountry.current === selectedCountry) setRecentShipments((data as RecentShipment[]) || []);
     } catch (error) {
       console.error('Error fetching recent shipments:', error);
     }
@@ -375,7 +379,7 @@ const AdminDashboardInner = () => {
       .subscribe();
 
     return () => { void supabase.removeChannel(channel); };
-  }, []);
+  }, [selectedCountry]);
 
   const handleNavClick = (value: string) => {
     if(value==='superDashboard'){navigate('/super-admin');return;}

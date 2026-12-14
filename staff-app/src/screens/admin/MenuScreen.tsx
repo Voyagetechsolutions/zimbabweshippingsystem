@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useViewRole } from '../../context/ViewRoleContext';
 import { useAuth } from '../../context/AuthContext';
+import { useAdminRegion } from '../../context/AdminRegionContext';
 import { colors, radius, spacing } from '../../theme';
 import type { MenuStackParams } from '../../navigation/types';
 
@@ -75,6 +76,7 @@ const SECTIONS: { title: string; data: Item[] }[] = [
 ];
 
 export default function MenuScreen({ navigation }: Props) {
+  const region = useAdminRegion();
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   useFocusEffect(useCallback(() => { let live = true; void supabase.rpc('is_super_admin').then(({data,error}) => { if(live) setIsSuperAdmin(!error && data === true); }); return () => {live = false;}; }, []));
   const { clearRole } = useViewRole();
@@ -85,6 +87,10 @@ export default function MenuScreen({ navigation }: Props) {
     .map((section) => ({
       ...section,
       data: section.data.filter((item) => {
+        if (region) return (
+          item.to === 'ManualBooking' || item.to === 'Periods' || item.to === 'Customers'
+          || item.to === 'CustomQuotes' || item.to === 'Account'
+        );
         if (item.superOnly && !isSuperAdmin) return false;
         if (item.finance && !canAccessFinance) return false;
         if (item.adminOnly && !canSwitchDashboards) return false;

@@ -7,17 +7,17 @@ import { Label } from '@/components/ui/label';
 import { Calculator, Package } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 
 const QuickShippingCalculator = () => {
   const [drums, setDrums] = useState<string>("1");
-  const [quote, setQuote] = useState<number | null>(null);
+  const [hasQuote, setHasQuote] = useState(false);
   const { config: business } = useBusinessConfiguration();
-  const pricePerDrum = Number(business.catalogue.find((item) => item.id === 'plastic_drum')?.priceUK) || 0;
+  const pricePerDrum = catalogueUnitPrice(business.catalogue.find(item=>item.id==='plastic_drum'),'United Kingdom',Number(drums)) ?? 0;
+  const quote=hasQuote && business.catalogue.length ? Number(drums)*pricePerDrum : null;
 
   const calculateShippingCost = () => {
-    const drumCount = parseInt(drums);
-    const totalPrice = drumCount * pricePerDrum;
-    setQuote(totalPrice);
+    setHasQuote(true);
   };
 
   return (

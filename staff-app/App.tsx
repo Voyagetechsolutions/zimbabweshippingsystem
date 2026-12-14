@@ -1,14 +1,20 @@
+import {flushPhotoQueue} from './src/lib/photoQueue';
+import {syncRouteOrders} from './src/lib/driverRouteOrder';
+import AdminWorkspaceScreen, { workspaceRpc } from './src/screens/admin/AdminWorkspaceScreen';
+import { useWorkspaceRole } from '../src/utils/useWorkspaceRole';
 import { retryPendingCollections } from './src/lib/collectionSubmission';
 import 'react-native-gesture-handler';
+import {GestureHandlerRootView} from 'react-native-gesture-handler';
 import React, { useEffect, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator, Platform, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 
 import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { AdminRegionContext } from './src/context/AdminRegionContext';
 import { ViewRoleProvider, useViewRole } from './src/context/ViewRoleContext';
 import RoleSelectScreen from './src/screens/RoleSelectScreen';
 import LoginScreen from './src/screens/LoginScreen';
@@ -74,6 +80,19 @@ function icon(name: keyof typeof Ionicons.glyphMap) {
 }
 
 // Admin: operations command centre.
+function CompanyOperations({ close }: { close: () => void }) {
+  const { viewRole } = useViewRole();
+  const { driverType } = useAuth();
+  return <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+    <Pressable accessibilityRole="button" onPress={close} style={{ padding: 12 }}><Text style={{ color: colors.primary }}>Back to Company Admin</Text></Pressable>
+    {viewRole === 'admin' && <AdminApp />}
+    {viewRole === 'finance' && <FinanceApp />}
+    {viewRole === 'driver' && <DriverApp driverType={driverType} />}
+    {viewRole === 'dispatcher' && <DispatcherApp />}
+    {!viewRole && <RoleSelectScreen />}
+  </SafeAreaView>;
+}
+
 function AdminApp() {
   const tabScreenOptions = useTabScreenOptions();
   return (
@@ -175,7 +194,7 @@ function Root() {
   const collectionSession=useAuth().session;
   useEffect(()=>{
     const user=collectionSession?.user.id;if(!user)return;let stopped=false,running=false;
-    const flush=async()=>{if(stopped||running||(AppState.currentState && AppState.currentState!=='active'))return;running=true;try{await retryPendingCollections(user);}finally{running=false;}};
+    const flush=async()=>{if(stopped||running||(AppState.currentState && AppState.currentState!=='active'))return;running=true;try{await Promise.allSettled([retryPendingCollections(user),flushPhotoQueue(),syncRouteOrders(user)]);}finally{running=false;}};
     void flush();const timer=setInterval(()=>void flush(),30000);
     const sub=AppState.addEventListener('change',state=>{if(state==='active')void flush();});
     const online=()=>void flush();if(Platform.OS==='web')window.addEventListener('online',online);
@@ -183,7 +202,9 @@ function Root() {
   },[collectionSession?.user.id]);
 
   const { loading, session, dashboardRole, driverType, roleReady } = useAuth();
-  const { viewRole, ready } = useViewRole();
+  const { viewRole, ready, chooseRole } = useViewRole();
+  const workspace = useWorkspaceRole(session?.user.id, workspaceRpc);
+  const [companyToolsFor, setCompanyToolsFor] = useState<string | null>(null);
   // Three states, not two. `catch(() => setConfigReady(false))` left the app on
   // "Loading current business settings..." for ever with no error and no way
   // out, so a single failed config fetch — a dropped connection on a driver's
@@ -226,8 +247,26 @@ function Root() {
   // The role lookup is a second round trip after the session restores. Holding
   // the spinner for it stops a driver being told, every single cold start, that
   // their account is not a staff account.
-  if (!roleReady) {
+  if (!roleReady || workspace.loading) {
     return <View style={styles.center}><ActivityIndicator size="large" color={colors.primary} /></View>;
+  }
+  if (workspace.error) return <View style={styles.center}>
+    <Text style={styles.blockTitle}>Can’t verify workspace access</Text>
+    <Pressable style={styles.blockButton} onPress={workspace.retry}><Text style={styles.blockButtonText}>Try again</Text></Pressable>
+  </View>;
+  if (workspace.role === 'UK' || workspace.role === 'Ireland') {
+    return (
+      <AdminRegionContext.Provider key={session.user.id} value={workspace.role}>
+        <NavigationContainer><AdminApp /></NavigationContainer>
+      </AdminRegionContext.Provider>
+    );
+  }
+  if (workspace.role === 'Company') {
+    if (companyToolsFor === session.user.id) {
+      return <NavigationContainer><CompanyOperations close={() => setCompanyToolsFor(null)} /></NavigationContainer>;
+    }
+    return <AdminWorkspaceScreen role={workspace.role} key={`${session.user.id}-${workspace.role}`}
+      openCompanyTools={() => { chooseRole('admin'); setCompanyToolsFor(session.user.id); }} />;
   }
   if (!dashboardRole) return <NotAuthorized />;
   const showMapPreview = __DEV__ && Platform.OS === 'web'
@@ -252,7 +291,7 @@ function Root() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <SafeAreaProvider>
+      <GestureHandlerRootView style={{flex:1}}><SafeAreaProvider>
         <AuthProvider>
           <ViewRoleProvider>
             <StatusBar style="dark" />
@@ -260,7 +299,7 @@ export default function App() {
             <AppAlertHost />
           </ViewRoleProvider>
         </AuthProvider>
-      </SafeAreaProvider>
+      </SafeAreaProvider></GestureHandlerRootView>
     </ErrorBoundary>
   );
 }

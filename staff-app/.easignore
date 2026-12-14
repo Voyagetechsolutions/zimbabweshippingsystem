@@ -10,6 +10,10 @@
 **/web-build/
 .git/
 .env
+**/.env*
+**/google-service-account.json
+**/credentials.json
+**/dist-*/
 
 # Root-level generated/local folders. EAS ignore matching is evaluated from
 # this app directory, so keep explicit forms as well as the recursive forms.

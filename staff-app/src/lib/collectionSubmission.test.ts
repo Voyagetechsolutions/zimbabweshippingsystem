@@ -6,12 +6,47 @@ vi.mock('./collectionCipher',async(importOriginal)=>{
  const original=await importOriginal<typeof import('./collectionCipher')>();const {webcrypto}=await import('node:crypto');vi.stubGlobal('crypto',webcrypto);const keys=new Map<string,CryptoKey>();
  return {...original,...original.createCollectionCipher(async(user,create)=>{if(!keys.has(user)){if(!create)throw Error('Missing key');keys.set(user,await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']));}return keys.get(user)!;})};
 });
-import {submitCollection,pendingCollection,retryPendingCollections,pauseCollectionRetry} from './collectionSubmission';
-import {writeCollectionJSON} from './collectionStorage';
+import {submitCollection,pendingCollection,retryPendingCollections,pauseCollectionRetry,archiveRejectedCollection} from './collectionSubmission';
+import {writeCollectionJSON,readCollectionJSON} from './collectionStorage';
 const receipt='11111111-1111-4111-8111-111111111111',completion='22222222-2222-4222-8222-222222222222';
 const success={data:{receiptId:receipt,completionReceiptId:completion},error:null};
 const mainCalls=()=>mocks.rpc.mock.calls.filter(x=>x[0]==='submit_driver_collection_v2');
 describe('encrypted collection submission recovery',()=>{
+ it('preserves rejected payment evidence before allowing review of the current invoice',async()=>{
+  mocks.answers=[{error:{code:'P0001',message:'Office changed invoice'}}];
+  await expect(submitCollection('driver','stop',{amountPaid:250})).rejects.toBeTruthy();
+  const request=await pendingCollection('driver','stop');await archiveRejectedCollection('driver','stop');
+  expect(await pendingCollection('driver','stop')).toBeNull();
+  expect(await readCollectionJSON('driver',`driver-collection-archive:driver:stop:${request?.id}`)).toMatchObject({invoice:{amountPaid:250}});
+ });
+ it('does not abandon an uncertain network payment to create a second request',async()=>{
+  mocks.answers=[{error:{message:'Connection lost'}}];await expect(submitCollection('driver','stop',{amountPaid:250})).rejects.toBeTruthy();
+  await expect(archiveRejectedCollection('driver','stop')).rejects.toThrow('may already have received');
+  expect((await pendingCollection('driver','stop'))?.invoice.amountPaid).toBe(250);
+ });
+ it('keeps the rejected original when preserving its archive fails',async()=>{
+  mocks.answers=[{error:{code:'P0001',message:'Invalid price'}}];await expect(submitCollection('driver','stop',{amountPaid:250})).rejects.toBeTruthy();
+  mocks.diskError=true;await expect(archiveRejectedCollection('driver','stop')).rejects.toThrow('Storage full');
+  expect((await pendingCollection('driver','stop'))?.invoice.amountPaid).toBe(250);
+ });
+ it('keeps the same payment request when the acknowledged draft cannot be written',async()=>{
+  await writeCollectionJSON('driver','driver_handover_draft:driver:stop',{payment:{amount:'250'}});
+  mocks.rpc.mockImplementation(async(name:string)=>{if(name==='report_collection_sync')return {data:null,error:null};mocks.diskError=true;return {data:{receiptId:receipt,invoice:{paid:250}},error:null};});
+  await expect(submitCollection('driver','stop',{amountPaid:250})).rejects.toThrow('Storage full');
+  const pending=await pendingCollection('driver','stop');expect(pending?.invoice.amountPaid).toBe(250);
+  mocks.diskError=false;mocks.rpc.mockResolvedValue({data:{receiptId:receipt,invoice:{paid:250}},error:null});
+  await submitCollection('driver','stop',{},true);
+  expect(mainCalls()[1][1].p_submission_id).toBe(pending?.id);
+  expect(await readCollectionJSON('driver','driver_handover_draft:driver:stop')).toMatchObject({payment:{amount:''},expectedInvoice:{paid:250}});
+ });
+ it('updates the durable draft to the acknowledged invoice and clears acknowledged cash before deleting pending',async()=>{
+  const invoice={items:[{description:'Goods',quantity:1,unitPrice:650}],paid:250};
+  await writeCollectionJSON('driver','driver_handover_draft:driver:stop',{payment:{amount:'250'},expectedInvoice:null});
+  mocks.answers=[{data:{receiptId:receipt,invoice},error:null}];
+  await submitCollection('driver','stop',{amountPaid:250});
+  expect(await readCollectionJSON('driver','driver_handover_draft:driver:stop')).toMatchObject({expectedInvoice:invoice,payment:{amount:''}});
+  expect(await pendingCollection('driver','stop')).toBeNull();
+ });
  beforeEach(()=>{mocks.values.clear();mocks.diskError=false;mocks.answers=[];vi.clearAllMocks();mocks.auth.getSession.mockResolvedValue({data:{session:{user:{id:'driver'}}}});mocks.rpc.mockImplementation(async(name:string)=>name==='report_collection_sync'?{data:null,error:null}:mocks.answers.shift()||success);});
  it('encrypts the complete request before transmission and retries a lost response using the same id',async()=>{
  mocks.answers=[{error:{message:'Network failed'}},success];await expect(submitCollection('driver','stop',{amountPaid:500})).rejects.toMatchObject({message:'Network failed'});
@@ -38,4 +73,13 @@ it('pauses recovery while editing, then retries the original completion and clea
  await retryPendingCollections('driver');expect(mainCalls()).toHaveLength(1);expect(mainCalls()[0][1].p_submission_id).toBe(pending?.id);expect(mocks.values.has('driver_handover_draft:driver:paused-stop')).toBe(false);
 });
 
+});
+
+it('retains the original device collection time in the same server request after an uncertain response',async()=>{
+ mocks.rpc.mockClear();mocks.values.clear();mocks.diskError=false;
+ mocks.answers=[{error:{message:'Network lost after submission'}}];
+ await expect(submitCollection('driver','device-time-stop',{amountPaid:250},false,{detailsConfirmed:true,notes:null})).rejects.toBeTruthy();
+ const pending=await pendingCollection('driver','device-time-stop');expect(pending?.collectedAt).toBeTruthy();
+ await submitCollection('driver','device-time-stop',{},true);
+ const calls=mainCalls();expect(calls[0][1].p_invoice.deviceCollectedAt).toBe(pending?.collectedAt);expect(calls[1][1].p_invoice.deviceCollectedAt).toBe(pending?.collectedAt);
 });

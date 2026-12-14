@@ -1,10 +1,10 @@
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 import {hasPickupAddress} from '@/utils/bookingEntry';
 import { bookingStepIssues } from '@/utils/bookingValidation';
 import { BookingFieldError, BookingNotice } from './booking/BookingFeedback';
 import SavedShipmentDetails from './SavedShipmentDetails';
 import { templateFromWeb, webFromTemplate } from '@/utils/shipmentTemplates';
 import { doorDeliveryFee, drumPurchaseFee } from '@/utils/bookingRules';
-import { useNavigate } from 'react-router-dom';
 import React, { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,21 +15,20 @@ import { ChevronRight, ChevronLeft, Package, Truck, User, MapPin, CreditCard, Wa
 import { format, addDays, isAfter, isBefore, startOfDay } from 'date-fns';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
-import {
-  fetchCollectionOffer,
-  reconcileChoice,
-  EMPTY_OFFER,
-  type CollectionOffer,
-} from '@/utils/collectionOptions';
+import { collectionSelectionChanged, useBookingCollections } from '@/utils/bookingCollections';
+import CollectionChoice from './booking/CollectionChoice';
 import BookingReceipt from '@/components/BookingReceipt';
-import { getRouteForPostalCode, irelandCities, initializeRouteCache } from '@/utils/postalCodeUtils';
+import { irelandCities, initializeRouteCache } from '@/utils/postalCodeUtils';
 import { collectionPaymentPolicy, paymentBreakdown, VERIFY_PAYMENT_DETAILS } from '@/utils/paymentTerms';
 import { useAuth } from '@/contexts/AuthContext';
 import PostcodeField from '@/components/address/PostcodeField';
 import AddressSearchField from '@/components/address/AddressSearchField';
 import type { Coverage, PostcodeDetails } from '@/utils/addressLookup';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
+import { loadWebBusinessConfiguration, useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
+
+const loadBookingCollections = (country: string, postcode: string, city: string) =>
+  (supabase.rpc as any)('booking_collection_options', { p_country: country, p_postcode: postcode, p_city: city });
 
 interface FormData {
   // Sender Details
@@ -339,10 +338,10 @@ const PaymentScheduleBuilder: React.FC<PaymentScheduleBuilderProps> = ({
 };
 
 export const SimplifiedBookingForm = () => {
-  const {config:business,loading:businessLoading,error:businessError}=useBusinessConfiguration();
+  const {config:business,loading:businessLoading,error:businessError,reload:reloadBusiness}=useBusinessConfiguration();
   const price=(id:string,country:string)=>{const item=business.catalogue.find((row)=>row.id===id);return Number(country==='Ireland'||country==='Northern Ireland'?item?.priceIE:item?.priceUK)||0;};
-  const getDrumPrice=(_quantity:number)=>price('plastic_drum','United Kingdom');
-  const getIrelandDrumPrice=(_quantity:number)=>price('plastic_drum','Ireland');
+  const getDrumPrice=(quantity:number)=>catalogueUnitPrice(business.catalogue.find(row=>row.id==='plastic_drum'),'United Kingdom',quantity) ?? 0;
+  const getIrelandDrumPrice=(quantity:number)=>catalogueUnitPrice(business.catalogue.find(row=>row.id==='plastic_drum'),'Ireland',quantity) ?? 0;
   const getTrunkPrice=(_quantity:number)=>price('trunk',formData?.pickupCountry||'Ireland');
   const getMetalSealPrice=(country:string)=>price('seal',country);
 
@@ -358,18 +357,7 @@ export const SimplifiedBookingForm = () => {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [bookingComplete, setBookingComplete] = useState(false);
   const [receiptData, setReceiptData] = useState<any>(null);
-  const [collectionRoute, setCollectionRoute] = useState<string | null>(null);
-  // Every collection this route still has open, and which one the customer
-  // picked. `collectionDate` stays the single string the rest of the form,
-  // the receipt and `metadata.collection.date` have always used.
-  const [collectionOffer, setCollectionOffer] = useState<CollectionOffer>(EMPTY_OFFER);
-  const [chosenDateId, setChosenDateId] = useState<string | null>(null);
-  const collectionRequest = useRef(0);
-  const [loadingSchedule, setLoadingSchedule] = useState(false);
-  const chosenCollection = reconcileChoice(collectionOffer.options, chosenDateId);
-  const collectionDate = chosenCollection?.label ?? null;
   const { toast } = useToast();
-  const navigate = useNavigate();
   // Booking stays open to guests, but a signed-in customer's booking must be
   // stamped with their user_id or it never appears on their dashboard.
   const { user } = useAuth();
@@ -421,6 +409,12 @@ export const SimplifiedBookingForm = () => {
     usePaymentSchedule: false,
     paymentSchedule: [],
   });
+
+  const collection = useBookingCollections(loadBookingCollections, formData.pickupCountry, formData.pickupPostcode, formData.pickupCity);
+  const chosenCollection = collection.date;
+  const collectionRoute = collection.route?.name ?? null;
+  const collectionDate = chosenCollection?.label ?? null;
+  const loadingSchedule = collection.loading || collection.failed;
 
   const DOOR_TO_DOOR_PRICE=doorDeliveryFee(formData.pickupCountry,business.fees);
 
@@ -491,68 +485,8 @@ export const SimplifiedBookingForm = () => {
     return () => { cancelled = true; };
   }, [user]);
 
-  /**
-   * Which route covers this address, and which of its collections are open.
-   *
-   * The route comes from `app_configuration.uk_route_coverage` (UK postcode
-   * prefixes) or explicit Irish postcode prefixes — the one place that decision is made.
-   * The dates then come from a single RPC. This used to be three chained
-   * `.single()` queries guessing at the " ROUTE" suffix, and because `.single()`
-   * errors on anything but exactly one row it could only ever surface one date;
-   * the server normalises the suffix now and returns them all.
-   */
-  const fetchCollectionSchedule = async (postcodeOrCity: string) => {
-    const request = ++collectionRequest.current;
-    if (!postcodeOrCity || postcodeOrCity.length < 2) {
-      setCollectionRoute(null);
-      setCollectionOffer(EMPTY_OFFER);
-      setLoadingSchedule(false);
-      return;
-    }
-
-    const isIreland = formData.pickupCountry === 'Ireland' || formData.pickupCountry === 'Northern Ireland';
-
-    setLoadingSchedule(true);
-    setCollectionRoute(null);
-    setCollectionOffer(EMPTY_OFFER);
-    try {
-      await initializeRouteCache();
-      if (request !== collectionRequest.current) return;
-      const route = isIreland ? getRouteForPostalCode(formData.pickupPostcode, formData.pickupCountry, formData.pickupCity) : getRouteForPostalCode(postcodeOrCity, formData.pickupCountry);
-
-      if (!route) {
-        setCollectionRoute(null);
-        setCollectionOffer(EMPTY_OFFER);
-        return;
-      }
-
-      const offer = await fetchCollectionOffer(route);
-      if (request !== collectionRequest.current) return;
-      setCollectionRoute(offer.route || route);
-      setCollectionOffer(offer);
-      // Drop a choice the new route does not offer — keeping it would book a
-      // van that never comes to this postcode. reconcileChoice then falls back
-      // to the soonest date, so a real answer is always on screen.
-      setChosenDateId((prev) => (offer.options.some((o) => o.id === prev) ? prev : null));
-    } catch (error) {
-      if (request !== collectionRequest.current) return;
-      console.error('Could not load the collection dates for this address:', error);
-      setCollectionRoute(null);
-      setCollectionOffer(EMPTY_OFFER);
-    } finally {
-      if (request === collectionRequest.current) setLoadingSchedule(false);
-    }
-  };
-
-  // Effect to detect route when postal code changes
-  const routingCity=/ireland/i.test(formData.pickupCountry)?formData.pickupCity:'';
-  useEffect(() => {
-    fetchCollectionSchedule(/ireland/i.test(formData.pickupCountry) ? formData.pickupCity : formData.pickupPostcode);
-    return () => { collectionRequest.current += 1; };
-  }, [formData.pickupPostcode, routingCity, formData.pickupCountry]);
-
   const stepIssues = validatedStep === currentStep
-    ? bookingStepIssues(currentStep, formData, Boolean(user), pickupCoverage.status)
+    ? bookingStepIssues(currentStep, formData, pickupCoverage.status)
     : [];
   const fieldMessage = (id: string) => stepIssues.find(issue => issue.fieldId === id)?.message;
   const fieldProps = (id: string) => ({
@@ -568,7 +502,7 @@ export const SimplifiedBookingForm = () => {
     });
   };
   const validateStep = (step: number): boolean => {
-    const issues = bookingStepIssues(step, formData, Boolean(user), pickupCoverage.status);
+    const issues = bookingStepIssues(step, formData, pickupCoverage.status);
     setValidatedStep(step);
     setSubmissionMessage('');
     if (issues.length) focusField(issues[0].fieldId);
@@ -577,6 +511,7 @@ export const SimplifiedBookingForm = () => {
 
   const nextStep = () => {
     if (validateStep(currentStep)) {
+      if (currentStep === 1 && loadingSchedule) return;
       setValidatedStep(null);
       setCurrentStep(prev => Math.min(prev + 1, 6));
     }
@@ -655,6 +590,11 @@ export const SimplifiedBookingForm = () => {
 
   const handleSubmit = async () => {
     if (loadingSchedule || isSubmitting || !paymentConfirmed) return;
+    if (bookingStepIssues(1, formData, pickupCoverage.status).length) {
+      setCurrentStep(1);
+      setValidatedStep(1);
+      return;
+    }
     if (!agreedToTerms) {
       setSubmissionMessage('Terms and privacy: tick the agreement below after reading the Terms and Conditions and Privacy Notice.');
       focusField('legalAgreement');
@@ -664,6 +604,8 @@ export const SimplifiedBookingForm = () => {
     setIsSubmitting(true);
     
     try {
+      const latest=await loadWebBusinessConfiguration();
+      if(JSON.stringify([latest.catalogue,latest.fees])!==JSON.stringify([business.catalogue,business.fees])){reloadBusiness();setPaymentConfirmed(false);setSubmissionMessage('Shipping prices have changed. Review the refreshed total and confirm payment details again.');return;}
       // Generate tracking number and receipt number
       const timestamp = Date.now().toString();
       const trackingNumber = `ZSN${timestamp.slice(-8)}`;
@@ -795,6 +737,7 @@ export const SimplifiedBookingForm = () => {
           } : null
         },
         source: 'website_booking',
+        bookingSelectionVersion: 1,
         pricing: {
           baseAmount: calculateBaseTotal(),
           finalAmount: finalAmount,
@@ -814,7 +757,7 @@ export const SimplifiedBookingForm = () => {
         },
         collection: {
           route: collectionRoute,
-          date: collectionDate,
+          date: chosenCollection?.date ?? null,
           // Which collection the customer actually picked. The date string
           // alone is enough for the server to file the shipment under the
           // right consignment, but recording the ids means a later rename or
@@ -864,7 +807,7 @@ export const SimplifiedBookingForm = () => {
       // left to look up. Matching on `pickup_date` — as this did — could only
       // ever find the one date the route currently advertises, so a booking for
       // any other collection silently linked to no schedule at all.
-      const collectionScheduleId = collectionOffer.scheduleId;
+      const collectionScheduleId = chosenCollection ? collection.route?.id : null;
       
       const transactionId = `TX-${timestamp.slice(-12)}`;
       const schedulePayload = formData.usePaymentSchedule
@@ -911,82 +854,9 @@ export const SimplifiedBookingForm = () => {
         },
       });
 
-      let booking = rpcBooking;
-
-      // The routine ships with a database migration. Until that migration has
-      // been applied the function does not exist, so fall back to the original
-      // direct inserts rather than failing the customer's booking. Remove this
-      // fallback once the migration is live everywhere.
-      const functionMissing =
-        bookingError &&
-        (bookingError.code === 'PGRST202' || /could not find the function|does not exist/i.test(bookingError.message || ''));
-
-      if (functionMissing) {
-        console.warn('create_public_booking not deployed yet — using direct inserts.');
-
-        const { data: shipmentData, error: shipmentError } = await supabase
-          .from('shipments')
-          .insert({
-            tracking_number: trackingNumber,
-            user_id: user?.id ?? null,
-            origin: `${formData.pickupCity}, ${formData.pickupCountry}`,
-            destination: `${formData.deliveryCity}, Zimbabwe`,
-            // Matches create_public_booking and the customer app: a booking is
-            // confirmed the moment it is made, whichever door it came through.
-            status: 'Booking Confirmed',
-            metadata: shipmentMetadata,
-            collection_schedule_id: collectionScheduleId,
-            can_modify: true,
-            can_cancel: true,
-          } as never)
-          .select()
-          .single();
-        if (shipmentError) throw shipmentError;
-
-        const { data: paymentData, error: paymentError } = await supabase
-          .from('payments')
-          .insert({
-            user_id: user?.id ?? null,
-            shipment_id: shipmentData.id,
-            amount: finalAmount,
-            currency,
-            payment_method: formData.paymentMethod,
-            payment_status: 'pending',
-            transaction_id: transactionId,
-          })
-          .select()
-          .single();
-        if (paymentError) throw paymentError;
-
-        const { error: receiptError } = await supabase
-          .from('receipts')
-          .insert({
-            user_id: user?.id ?? null,
-            shipment_id: shipmentData.id,
-            payment_id: paymentData.id,
-            receipt_number: receiptNumber,
-            amount: finalAmount,
-            currency,
-            payment_method: formData.paymentMethod,
-            status: 'pending',
-            sender_details: shipmentMetadata.sender,
-            recipient_details: shipmentMetadata.recipient,
-            shipment_details: shipmentMetadata.items,
-            payment_info: paymentInfo,
-            collection_info: collectionInfo,
-            payment_schedule: schedulePayload,
-          } as never);
-        if (receiptError) throw receiptError;
-
-        booking = {
-          shipmentId: shipmentData.id,
-          trackingNumber,
-          receiptNumber,
-          linkedToAccount: Boolean(user?.id),
-        };
-      } else if (bookingError) {
-        throw bookingError;
-      }
+      if (bookingError) throw bookingError;
+      if (!rpcBooking?.shipmentId) throw new Error('The server did not return a booking confirmation.');
+      const booking = rpcBooking;
 
       // A guest booking deliberately creates no profile row. `profiles.id` is an
       // auth.users id, so the old code here (which used the shipment id as a
@@ -1007,38 +877,6 @@ export const SimplifiedBookingForm = () => {
           : `Receipt #${savedReceiptNo} | Tracking: ${savedTracking}`,
       });
 
-      /**
-       * Other items become a real quote request, not a note in the metadata.
-       *
-       * Same two shapes the customer app writes — numbered prose for anyone
-       * reading it, and `quote_items` for the staff app to price one row at a
-       * time — and linked to the shipment so the priced lines can be put onto
-       * its invoice. Best effort: a booking must not fail because the quote
-       * request did, so this only warns.
-       */
-      if (cleanedOtherItems.length && user?.id) {
-        const quoteShipmentId = (booking as any)?.shipmentId ?? null;
-        const { error: quoteError } = await supabase.from('custom_quotes').insert({
-          user_id: user.id,
-          shipment_id: quoteShipmentId,
-          name: `${formData.senderFirstName} ${formData.senderLastName}`.trim(),
-          email: formData.senderEmail || null,
-          phone_number: formData.senderPhone,
-          description: cleanedOtherItems.map((item, index) => `Item ${index + 1}: ${item.quantity} \u00d7 ${item.description}`).join('\n'),
-          quote_items: cleanedOtherItems.map((item, index) => ({
-            item: index + 1,
-            description: `${item.quantity} \u00d7 ${item.description}`,
-            amount: null,
-          })),
-          category: 'Website booking',
-          request_type: 'custom',
-          status: 'pending',
-          currency,
-          image_urls: [],
-        } as never);
-        if (quoteError) console.warn('Could not raise the custom quote for other items:', quoteError.message);
-      }
-
       // Store receipt data for display
       setReceiptData({
         receiptNumber: savedReceiptNo,
@@ -1051,6 +889,12 @@ export const SimplifiedBookingForm = () => {
       setBookingComplete(true);
       
     } catch (error: any) {
+      if (collectionSelectionChanged(error?.message ?? '')) {
+        collection.reload();
+        setCurrentStep(1);
+        setSubmissionMessage('Collection availability changed. Review the route and date, then submit again.');
+        return;
+      }
       console.error('Error submitting booking:', error);
       setSubmissionMessage('Booking not submitted: your details are still here. Check your internet connection and try Submit Booking Request again. If it still fails, contact us before submitting another request.');
 
@@ -1165,9 +1009,6 @@ export const SimplifiedBookingForm = () => {
               // Clear city and postcode when switching countries
               updateField('pickupCity', '');
               updateField('pickupPostcode', '');
-              setCollectionRoute(null);
-              setCollectionOffer(EMPTY_OFFER);
-              setChosenDateId(null);
             }}
           >
             <SelectTrigger id="country">
@@ -1227,9 +1068,10 @@ export const SimplifiedBookingForm = () => {
                 <option key={item.city} value={item.city} />
               ))}
             </datalist>
-            <Label htmlFor="postcode" className="block mt-3">Postal code / Eircode (optional)</Label>
-            <Input id="postcode" value={formData.pickupPostcode} placeholder="D01 F2P8 or BT1 1AA"
+            <Label htmlFor="postcode" className="block mt-3">Postal code / Eircode *</Label>
+            <Input id="postcode" {...fieldProps("postcode")} required value={formData.pickupPostcode} placeholder="D01 F2P8 or BT1 1AA"
               onChange={(e) => updateField('pickupPostcode', e.target.value)} />
+            {fieldError("postcode")}
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
               Your city or town determines the Ireland collection route. Your address tells the driver where to collect.
             </p>
@@ -1278,90 +1120,7 @@ export const SimplifiedBookingForm = () => {
           </div>
         )}
 
-        {/* Collection Schedule Info */}
-        {!loadingSchedule && !collectionRoute && (/ireland/i.test(formData.pickupCountry) ? formData.pickupCity.trim() : formData.pickupPostcode.trim()) && (
-          <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Collection route needs confirmation. No route is mapped to this {/ireland/i.test(formData.pickupCountry) ? 'city or town' : 'postal code'}; our team will confirm your collection.</p>
-        )}
-        {collectionRoute && (
-          <div className="bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 border-2 border-emerald-200 dark:border-emerald-800 rounded-lg p-4">
-            <div className="flex items-start gap-3">
-              <Info className="h-5 w-5 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-              <div className="flex-1">
-                <p className="font-semibold text-emerald-900 dark:text-emerald-300 mb-3">Collection Information</p>
-                <div className="flex items-center gap-2 bg-white dark:bg-gray-800 rounded-lg p-2 border border-emerald-100 dark:border-emerald-900 mb-3">
-                  <div className="p-1.5 bg-emerald-500 rounded">
-                    <Truck className="h-4 w-4 text-white" />
-                  </div>
-                  <div>
-                    <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">Route</p>
-                    <p className="font-semibold text-emerald-900 dark:text-emerald-100 text-sm">{collectionRoute}</p>
-                  </div>
-                </div>
-
-                {/*
-                  Which collection to join. More than one consignment is
-                  normally open at a time — in mid-September a London customer
-                  can still make the 19th, or wait for October — so this is a
-                  choice, not a notice. One option renders as a single card and
-                  needs no decision from the customer.
-                */}
-                {loadingSchedule ? (
-                  <p className="text-sm text-emerald-800 dark:text-emerald-300 italic">
-                    Checking collection dates for your area...
-                  </p>
-                ) : collectionOffer.options.length === 0 ? (
-                  <div className="flex items-start gap-2 bg-white dark:bg-gray-800 rounded-lg p-3 border border-amber-200 dark:border-amber-900">
-                    <CalendarClock className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
-                    <p className="text-sm text-amber-900 dark:text-amber-200">
-                      We cover <span className="font-semibold">{collectionRoute}</span>, but the next
-                      collection date has not been published yet. Book now and we will confirm your
-                      date — you will not lose your place.
-                    </p>
-                  </div>
-                ) : (
-                  <fieldset>
-                    <legend className="text-xs text-emerald-700 dark:text-emerald-400 font-medium mb-2">
-                      {collectionOffer.options.length > 1
-                        ? 'Choose your collection date'
-                        : 'Your collection date'}
-                    </legend>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {collectionOffer.options.map((option) => {
-                        const selected = chosenCollection?.id === option.id;
-                        return (
-                          <label
-                            key={option.id}
-                            className={`flex items-start gap-2 rounded-lg p-3 border-2 cursor-pointer transition-colors ${
-                              selected
-                                ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/40'
-                                : 'border-emerald-100 dark:border-emerald-900 bg-white dark:bg-gray-800 hover:border-emerald-300'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="collectionDate"
-                              className="mt-1 accent-emerald-600"
-                              checked={selected}
-                              onChange={() => setChosenDateId(option.id)}
-                            />
-                            <span className="min-w-0">
-                              <span className="block font-semibold text-emerald-900 dark:text-emerald-100 text-sm">
-                                {option.label}
-                              </span>
-                              <span className="block text-xs text-emerald-700 dark:text-emerald-400 truncate">
-                                {option.period}
-                              </span>
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </fieldset>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        <CollectionChoice selection={collection} />
       </CardContent>
     </Card>
   );
@@ -1882,31 +1641,7 @@ export const SimplifiedBookingForm = () => {
                   Shipping something else? Tell us what you're sending and our agent will contact you with a personalised quote.
                 </div>
 
-                {formData.includeBoxes && !user && (
-                  <div id="otherItemsAccount" tabIndex={-1} {...fieldProps("otherItemsAccount")} className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-900/20">
-                    {fieldError("otherItemsAccount")}
-                    <div className="flex items-start gap-2">
-                      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-                      <div>
-                        <p className="font-semibold text-amber-900 dark:text-amber-200">An account is needed for these</p>
-                        <p className="mt-1 text-sm text-amber-900/80 dark:text-amber-200/80">
-                          We price other items one by one and send the quote back to you. That needs somewhere
-                          to send it — create an account or sign in, and your drums can still be booked either way.
-                        </p>
-                        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                          <Button type="button" onClick={() => navigate('/auth?mode=signup&next=/book')} className="bg-zim-green hover:bg-zim-green/90">
-                            Create an account
-                          </Button>
-                          <Button type="button" variant="outline" onClick={() => navigate('/auth?next=/book')}>
-                            Sign in
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {formData.includeBoxes && user && (
+                {formData.includeBoxes && (
                   <div className="mt-4">
                     <Label className="text-base">What are you shipping?</Label>
                     <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -2431,10 +2166,10 @@ export const SimplifiedBookingForm = () => {
   }
 
   if(entryLoading)return <div className="py-12 text-center" role="status">Loading your booking details…</div>;
-  if(!countryChosen)return <section className="max-w-xl mx-auto rounded-xl border bg-card p-6 space-y-5"><h2 className="text-2xl font-semibold">Where are we collecting from?</h2><p className="text-muted-foreground">Choose your collection country to start your shipment to Zimbabwe.</p><div className="grid gap-3 sm:grid-cols-2">{[{value:'England',label:'United Kingdom',note:'Prices in pounds (£) · Routes by postcode'},{value:'Ireland',label:'Ireland',note:'Prices in euros (€) · Routes by city'}].map(c=><button key={c.value} type="button" aria-label={`Start booking from ${c.label}`} className="rounded-lg border p-5 text-left hover:border-emerald-600 focus-visible:ring-2 focus-visible:ring-emerald-600" onClick={()=>{updateField('pickupCountry',c.value);setCountryChosen(true);setChosenDateId(null);}}><strong className="block">{c.label}</strong><span className="text-sm text-muted-foreground">{c.note}</span></button>)}</div></section>;
+  if(!countryChosen)return <section className="max-w-xl mx-auto rounded-xl border bg-card p-6 space-y-5"><h2 className="text-2xl font-semibold">Where are we collecting from?</h2><p className="text-muted-foreground">Choose your collection country to start your shipment to Zimbabwe.</p><div className="grid gap-3 sm:grid-cols-2">{[{value:'England',label:'United Kingdom',note:'Prices in pounds (£) · Routes by postcode'},{value:'Ireland',label:'Ireland',note:'Prices in euros (€) · Routes by city'}].map(c=><button key={c.value} type="button" aria-label={`Start booking from ${c.label}`} className="rounded-lg border p-5 text-left hover:border-emerald-600 focus-visible:ring-2 focus-visible:ring-emerald-600" onClick={()=>{updateField('pickupCountry',c.value);setCountryChosen(true);}}><strong className="block">{c.label}</strong><span className="text-sm text-muted-foreground">{c.note}</span></button>)}</div></section>;
   return (
     <div className="max-w-2xl mx-auto [&_[aria-invalid=true]]:border-amber-500 [&_[aria-invalid=true]]:ring-amber-200">
-      {user && <SavedShipmentDetails details={templateFromWeb(formData)} onSelect={saved=>{setFormData(f=>({...f,...webFromTemplate(saved),paymentMethod:/cash/i.test(saved.paymentMethod)?'cashOnCollection':'standard'}));setChosenDateId(null);setAgreedToTerms(false);setPaymentConfirmed(false);setValidatedStep(null);setSubmissionMessage('');setCurrentStep(1);}} />}
+      {user && <SavedShipmentDetails details={templateFromWeb(formData)} onSelect={saved=>{setFormData(f=>({...f,...webFromTemplate(saved),paymentMethod:/cash/i.test(saved.paymentMethod)?'cashOnCollection':'standard'}));setAgreedToTerms(false);setPaymentConfirmed(false);setValidatedStep(null);setSubmissionMessage('');setCurrentStep(1);}} />}
       {/* Account state. Booking never requires an account, but the customer has
           to know whether this shipment will land on their dashboard. */}
       {user ? (

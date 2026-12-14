@@ -1,11 +1,13 @@
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
-import { isIrishAddress, loadRouteDay, type RouteCollection } from './collections';
+import { loadRouteDay, type RouteCollection } from './collections';
+import { collectionIsIrish } from './collectionCountry';
 import { loadDeliveryDay } from './deliveries';
 import { getDriverLocation, type Point } from './driverLocation';
 import { navigationOptions } from './navigationLinks';
 import { isMissingBackend, isNetworkError } from './offlineQueue';
+import { prepareCollectionManifest } from './collectionManifest';
 
 export type DriverMode = 'pickup' | 'delivery' | 'both';
 export type JobStatus = 'planned' | 'claimed' | 'en_route' | 'arrived' | 'completed' | 'failed';
@@ -136,7 +138,7 @@ async function loadAssignedStops(): Promise<DriverJob[]> {
     const metadata = shipment?.metadata || {};
     const sender = metadata.sender || metadata.senderDetails || {};
     const isDelivery = row.stop_type === 'delivery';
-    const rawCountry = sender.country || metadata.collection?.country || '';
+    const rawCountry = metadata.collection?.serviceRegion || sender.country || metadata.collection?.country || '';
     return {
       id: row.id,
       shipmentId: row.shipment_id,
@@ -144,7 +146,7 @@ async function loadAssignedStops(): Promise<DriverJob[]> {
       kind: isDelivery ? 'delivery' : 'collection',
       country: isDelivery
         ? 'Zimbabwe'
-        : isIrishAddress(rawCountry, sender.postcode || sender.postalCode) ? 'Ireland' : 'United Kingdom',
+        : collectionIsIrish(rawCountry, sender.postcode || sender.postalCode) ? 'Ireland' : 'United Kingdom',
       sequence: row.stop_order,
       customer: row.recipient_name
         || [sender.firstName, sender.lastName].filter(Boolean).join(' ').trim()
@@ -233,12 +235,12 @@ export async function loadDriverOperationsDay(mode: DriverMode): Promise<DriverO
    * filed the other twenty-eight under the UK. So the driver's country picker
    * showed almost every Irish collection on the UK tab and next to nothing on
    * the Irish one. `isIrishAddress` trims and lowercases, knows the other names
-   * for the Republic, keeps Northern Ireland in the UK, and recognises an
+   * for Ireland's business workspace, and recognises an
    * Eircode when the country is blank.
    */
   const countryOf = (c: RouteCollection): 'Ireland' | 'United Kingdom' =>
-    isIrishAddress(c.country, c.postcode)
-      || irishRoutes.has(String(c.route || '').toUpperCase().replace(/\s+ROUTE$/, '').trim())
+    collectionIsIrish(c.country, c.postcode,
+      irishRoutes.has(String(c.route || '').toUpperCase().replace(/\s+ROUTE$/, '').trim()))
       ? 'Ireland'
       : 'United Kingdom';
 
@@ -297,9 +299,13 @@ export async function loadDriverOperationsDay(mode: DriverMode): Promise<DriverO
   ].map((job, index) => ({ ...job, sequence: index + 1 }));
   if (!jobs.length && networkFailure) {
     const cached = await loadCachedDriverOperationsDay();
-    if (cached) return { ...cached, warnings: ['Offline: showing a saved copy of today’s route. Reconnect before completing a collection.'] };
+    if (cached) return { ...cached, warnings: ['Offline: showing the saved route. Downloaded collection details can be saved on this phone, pending sync.'] };
   }
   if (!jobs.length && warnings.length) throw new Error(warnings.join(' '));
+  if (authData.session?.user.id) {
+    try { await prepareCollectionManifest(authData.session.user.id, assigned.filter(job=>job.kind==='collection')); }
+    catch(error:any) { warnings.push(error.message || 'Collection details are not fully downloaded. Refresh before going offline.'); }
+  }
   const run = deliveryDay?.run;
   // A live RPC can return bookings while the schedule catalogue is empty.
   // Recover the route name from booking payloads before using the generic fallback.

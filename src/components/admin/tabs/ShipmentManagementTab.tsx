@@ -1,7 +1,8 @@
 import { shipmentChargeText } from '@/utils/shipmentCharge';
+import { useAdminCountry } from '@/contexts/AdminCountryContext';
 import CollectionSyncPanel from '@/components/admin/CollectionSyncPanel';
 import { getInvoiceData, getPaymentSummary } from '@/components/admin/BillingInvoiceGenerator';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import TabHeader from '@/components/admin/TabHeader';
 import { format, isValid } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
@@ -113,8 +114,16 @@ const COLLECTION_MONTHS = [
 ];
 
 const ShipmentManagementTab = () => {
+  const { selectedCountry } = useAdminCountry();
+  const currentCountry = useRef(selectedCountry);
+  currentCountry.current = selectedCountry;
   const { toast } = useToast();
-  const [shipments, setShipments] = useState<Shipment[]>([]);
+  const [loadedShipments, setLoadedShipments] = useState<{ country: string; rows: Shipment[] }>({ country: '', rows: [] });
+  const shipments = loadedShipments.country === selectedCountry ? loadedShipments.rows : [];
+  const setShipments = (rows: React.SetStateAction<Shipment[]>) => setLoadedShipments(current => ({
+    country: selectedCountry,
+    rows: typeof rows === 'function' ? rows(current.country === selectedCountry ? current.rows : []) : rows,
+  }));
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -137,10 +146,13 @@ const ShipmentManagementTab = () => {
   const [selectedRouteId, setSelectedRouteId] = useState('unassigned');
 
   useEffect(() => {
+    setSelectedShipments([]);
+    setViewingShipment(null);
+    setShowBulkUpdate(false);
     fetchShipments();
     fetchCollectionPeriods();
     fetchCollectionRoutes();
-  }, [sortField, sortDirection]);
+  }, [sortField, sortDirection, selectedCountry]);
 
   const fetchCollectionRoutes = async () => {
     const { data, error } = await (supabase.from('collection_schedules') as any)
@@ -151,7 +163,10 @@ const ShipmentManagementTab = () => {
       console.error('Error fetching collection routes:', error);
       return;
     }
-    setCollectionRoutes((data || []) as CollectionRoute[]);
+    if (currentCountry.current !== selectedCountry) return;
+    setCollectionRoutes(((data || []) as CollectionRoute[]).filter(row =>
+      selectedCountry === 'Ireland' ? /ireland/i.test(row.country || '') : !/ireland/i.test(row.country || '')
+    ));
   };
 
   const fetchCollectionPeriods = async () => {
@@ -171,10 +186,7 @@ const ShipmentManagementTab = () => {
   const fetchShipments = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('shipments')
-        .select('*')
-        .is('deleted_at', null) // Only fetch non-deleted shipments
+      const { data, error } = await (supabase.rpc as any)('admin_country_shipments', { p_country: selectedCountry })
         .order(sortField, { ascending: sortDirection === 'asc' });
 
       if (error) throw error;
@@ -186,7 +198,7 @@ const ShipmentManagementTab = () => {
         can_modify: item.can_modify !== undefined ? item.can_modify : true
       } as Shipment)) || [];
 
-      setShipments(typedData);
+      if (currentCountry.current === selectedCountry) setShipments(typedData);
     } catch (error: any) {
       console.error('Error fetching shipments:', error);
       toast({
@@ -195,7 +207,7 @@ const ShipmentManagementTab = () => {
         variant: 'destructive',
       });
     } finally {
-      setLoading(false);
+      if (currentCountry.current === selectedCountry) setLoading(false);
     }
   };
 

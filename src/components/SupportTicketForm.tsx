@@ -18,6 +18,7 @@ import { Loader2 } from 'lucide-react';
 const SupportTicketForm = () => {
   const { user } = useAuth();
   const { toast } = useToast();
+  const [collectionCountry, setCollectionCountry] = useState('');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [priority, setPriority] = useState('Medium');
@@ -26,7 +27,7 @@ const SupportTicketForm = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!subject || !message) {
+    if (!subject || !message || !collectionCountry) {
       toast({
         title: 'Missing information',
         description: 'Please fill in all required fields',
@@ -44,10 +45,11 @@ const SupportTicketForm = () => {
         .insert({
           user_id: user?.id,
           subject,
+          collection_country: collectionCountry,
           message,
           priority,
           status: 'Open',
-        })
+        } as never)
         .select()
         .single();
       
@@ -86,6 +88,11 @@ const SupportTicketForm = () => {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      <label className="block text-sm">Collection country
+        <select required className="mt-1 block w-full rounded-md border bg-background p-2" value={collectionCountry} onChange={event => setCollectionCountry(event.target.value)}>
+          <option value="">Choose country</option><option>United Kingdom</option><option>Ireland</option>
+        </select>
+      </label>
       <div>
         <label htmlFor="subject" className="block text-sm font-medium text-gray-700 mb-1">
           Subject

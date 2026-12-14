@@ -187,6 +187,7 @@ async function recordForOffice(input: {
   message: string;
   shipmentId?: string | null;
   customerReference?: string | null;
+  collectionCountry?: string | null;
 }) {
   const supabase = getAdminClient();
   const contact = input.phone
@@ -202,6 +203,7 @@ async function recordForOffice(input: {
     unread: true,
     source: "website_ai_chat",
   };
+  if (input.collectionCountry) row.collection_country = input.collectionCountry;
   if (input.shipmentId) row.shipment_id = input.shipmentId;
   if (input.customerReference) row.customer_reference = input.customerReference;
 
@@ -340,6 +342,7 @@ async function saveLead(lead: LeadDetails) {
       customer_name: lead.name,
       whatsapp_number: lead.phone_number || `Email only: ${lead.email}`,
       request_type: requestType,
+      collection_country: lead.origin || null,
       message: details || lead.shipment_items || "AI lead",
       status: "New",
       unread: true,
@@ -466,18 +469,18 @@ function businessRulesBlock(configuration: Record<string, any>): string {
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
   };
-  const premium = number(fees.payOnArrivalPremiumPercent, 20);
   const threshold = number(fees.depositThreshold, 1000);
   const deposit = number(fees.depositPercent, 50);
   const doorDelivery = number(fees.doorDeliveryPerAddress, 25);
+  const irelandDoorDelivery = number(fees.doorDeliveryIreland, 35);
   const doorCollection = number(fees.doorCollection, 25);
 
   return [
     "HOW THIS BUSINESS WORKS (authoritative; state these exactly, do not reword the numbers):",
-    `- Paying on arrival costs ${premium}% more than the standard price.`,
-    `- A booking under ${threshold} (in the booking's own currency, so 1000 pounds in the UK or 1000 euros in Ireland) is paid in full.`,
-    `- At ${threshold} or above on the standard method, the customer pays ${deposit}% upfront and the balance when the goods are collected. Cash on collection and pay on arrival are never split this way.`,
-    `- Door delivery in Zimbabwe costs ${doorDelivery} per delivery address. Self-collection from a depot is free.`,
+    '- Offer only the payment methods currently listed in payment_methods. Do not offer pay on arrival when it is absent.',
+    `- Invoices of ${threshold} or less in the invoice currency must be paid in full upon collection.`,
+    `- For invoices above ${threshold}, the customer may pay ${deposit}% upon collection and the remaining balance within 30 days of collection. Always ask customers to confirm the current payment details before paying.`,
+    `- Zimbabwe door delivery costs GBP ${doorDelivery} per address for UK bookings and EUR ${irelandDoorDelivery} per address for Ireland bookings. Self-collection from a depot is free.`,
     `- Door collection from the customer costs ${doorCollection} where it applies.`,
     "- An invoice is NOT created automatically when somebody books. The office raises it after confirming the booking with the customer, so a recent booking may correctly have no invoice yet. Never tell a customer they owe money on a booking that has not been invoiced.",
     "- A delivery note is raised once the goods have been collected, not at booking.",
@@ -595,6 +598,11 @@ async function getLiveOperationsContext(history: ChatMessage[]): Promise<LiveOpe
     (configurationRows || []).map((row: { key: string; value: unknown }) => [row.key, row.value]),
   );
   const coveredPlaces = (businessConfiguration.zimbabwe_delivery_places as { places?: string[] } | undefined)?.places || [];
+  const drumTiers=(businessConfiguration.drum_shipping_pricing as {UK?:Array<{minQuantity:number;maxQuantity:number|null;unitPrice:number}>}|undefined)?.UK||[];
+  const pricedCatalogue=(catalogue||[]).map(item=>['plastic_drum','metal_drum'].includes(item.id)?{
+    ...item,price_uk:drumTiers[0]?.unitPrice??item.price_uk,priceTiersUK:drumTiers,
+    note:'UK shipping uses the combined metal and plastic shipping drum quantity. Empty drum purchases are separate.',
+  }:item);
 
   let tracking: unknown = null;
   if (trackingNumber) {
@@ -618,7 +626,8 @@ async function getLiveOperationsContext(history: ChatMessage[]): Promise<LiveOpe
     "DATABASE BUSINESS DATA (authoritative; do not invent values):",
     businessRulesBlock(businessConfiguration),
     `Configuration: ${JSON.stringify(businessConfiguration)}`,
-    `Catalogue: ${JSON.stringify(catalogue || [])}`,
+    `Catalogue: ${JSON.stringify(pricedCatalogue)}`,
+    'For UK drum shipping, choose the priceTiersUK tier using the combined metal and plastic shipping quantity. Apply that unit price to every shipping drum. Empty drum purchases do not count toward the shipping tier.',
     "LIVE OPERATIONS DATA (authoritative; do not invent values):",
     `Upcoming collection schedules: ${JSON.stringify(safeSchedules)}`,
     trackingNumber
@@ -966,6 +975,7 @@ serve(async (req) => {
         bookingCreated = true;
         await recordForOffice({
           conversationId,
+          collectionCountry: booking.origin_country || lead.origin,
           requestType: "AI Booking",
           name: booking.name,
           phone: booking.phone_number,
@@ -988,6 +998,7 @@ serve(async (req) => {
       try {
         await recordForOffice({
           conversationId,
+          collectionCountry: booking.origin_country || lead.origin,
           requestType: "Booking — needs completing",
           name: booking.name,
           phone: booking.phone_number,
@@ -1031,6 +1042,7 @@ serve(async (req) => {
       if (leadSubmitted) {
         await recordForOffice({
           conversationId,
+          collectionCountry: booking.origin_country || lead.origin,
           requestType: leadRequestType(lead.category),
           name: lead.name,
           phone: lead.phone_number,
@@ -1059,6 +1071,7 @@ serve(async (req) => {
       ]);
       await recordForOffice({
         conversationId,
+        collectionCountry: booking.origin_country || lead.origin,
         requestType: "Zimmy enquiry — follow up",
         name: booking.name || lead.name,
         phone: booking.phone_number || lead.phone_number,

@@ -24,6 +24,7 @@ import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
 // built from, and it cannot be recovered from one lump of prose.
 const formSchema = z.object({
   itemCategory: z.string().min(1, 'Please select a category'),
+  country: z.string().refine(value => ['United Kingdom','Ireland'].includes(value), 'Choose the collection country'),
   items: z
     .array(z.object({
       description: z.string().trim().min(5, 'Describe this item — quantity, size or material, and condition'),
@@ -45,6 +46,7 @@ const CustomQuoteRequest = () => {
     resolver: zodResolver(formSchema),
     defaultValues: {
       itemCategory: '',
+      country: '',
       items: [{ description: '' }],
       phoneNumber: '',
     },
@@ -77,6 +79,8 @@ const CustomQuoteRequest = () => {
         .insert({
           user_id: user?.id || null,
           phone_number: values.phoneNumber,
+          sender_details: { country: values.country },
+          currency: values.country === 'Ireland' ? 'EUR' : 'GBP',
           // Same two shapes the customer app writes: the numbered prose for
           // anyone reading the request, and the structured list the staff app
           // prices one row at a time.
@@ -146,7 +150,20 @@ const CustomQuoteRequest = () => {
 
                     <Form {...form}>
                       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-                        <FormField
+                        <FormField control={form.control} name="country" render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Collection country</FormLabel>
+                        <FormControl>
+                          <select {...field} className="block w-full rounded-md border bg-background p-2">
+                            <option value="">Choose a country</option>
+                            <option value="United Kingdom">United Kingdom</option>
+                            <option value="Ireland">Ireland</option>
+                          </select>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )} />
+                    <FormField
                           control={form.control}
                           name="itemCategory"
                           render={({ field }) => (

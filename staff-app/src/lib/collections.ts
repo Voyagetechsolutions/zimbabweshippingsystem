@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { distanceKm } from './routeOptimiser';
+import { collectionCountry, collectionIsIrish } from './collectionCountry';
 
 /**
  * Today's active collection route, for every driver on shift.
@@ -255,19 +256,12 @@ async function loadRouteDayDirect(date?: string): Promise<RouteDay> {
  * set_shipment_pickup_point) and every address is looked up once, ever, for
  * every driver.
  */
-const IRISH_COUNTRIES = ['ireland', 'republic of ireland', 'eire', 'éire'];
-/** Northern Ireland is in the UK: postcodes.io and country code "gb" apply. */
-const NORTHERN_IRELAND = ['northern ireland'];
-
-/** Eircode: routing key (letter + 2 digits) then a 4-character unique id. */
-const EIRCODE = /^[AC-FHKNPRTV-Y]\d{2}\s?[0-9AC-FHKNPRTV-Y]{4}$/i;
-
 export function isIrishAddress(country: string | null | undefined, postcode?: string | null): boolean {
-  const value = String(country || '').trim().toLowerCase();
-  if (NORTHERN_IRELAND.includes(value)) return false;
-  if (IRISH_COUNTRIES.includes(value)) return true;
-  // A valid Eircode identifies the Republic even when the country is blank.
-  return EIRCODE.test(String(postcode || '').trim());
+  if (/^BT\d/i.test(String(postcode || '').trim())) return false;
+  // Geographic lookup uses UK postcode services for Northern Ireland.
+  // Business workspace grouping is handled separately by collectionIsIrish.
+  if(String(country||'').trim().toLowerCase()==='northern ireland')return false;
+  return collectionIsIrish(country, postcode);
 }
 
 /** Free-text geocode against Nominatim. Returns null on any failure. */
@@ -346,12 +340,14 @@ async function nameRoutesFromBookings(day: RouteDay): Promise<RouteDay> {
   const routes: ActiveRoute[] = [];
   const seen = new Set<string>();
   for (const collection of named) {
-    const key = routeKey(collection.route);
+    const region = collectionCountry(collection.country);
+    const key = `${region ?? ''}:${routeKey(collection.route)}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const match = (catalogue.data || []).find((r: any) => routeKey(r.route) === key);
+    const match = (catalogue.data || []).find((r) => routeKey(r.route) === routeKey(collection.route)
+      && (!region || collectionCountry(r.country) === region));
     routes.push(match
-      ? { scheduleId: match.id, route: match.route, country: match.country, pickupDate: match.pickup_date }
+      ? { scheduleId: match.id, route: match.route, country: collection.country || match.country, pickupDate: day.date }
       : { scheduleId: `booking:${key}`, route: collection.route || key, country: collection.country, pickupDate: day.date });
   }
   return { ...day, routes };

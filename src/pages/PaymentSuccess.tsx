@@ -1,3 +1,4 @@
+import { findReceipt } from '@/utils/findReceipt';
 
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -50,16 +51,11 @@ const PaymentSuccess = () => {
         if (receiptId) {
           console.log("Fetching receipt by ID:", receiptId);
           
-          // Use tableFrom helper to type-cast the table name
-          const { data, error } = await supabase
-            .from(tableFrom('receipts'))
-            .select('*, payments(*), shipments(*)')
-            .eq('id', receiptId)
-            .single();
-          
-          if (error) {
+          const { data, error } = await findReceipt(receiptId);
+
+          if (error || !data) {
             console.error("Error fetching receipt by ID:", error);
-            throw error;
+            throw error || new Error("Receipt could not be found");
           }
           
           receipt = data;
@@ -82,14 +78,8 @@ const PaymentSuccess = () => {
             throw new Error('Could not verify payment');
           }
           
-          // Fetch the receipt data using the tableFrom helper
-          const { data: receiptData, error: receiptError } = await supabase
-            .from(tableFrom('receipts'))
-            .select('*, payments(*), shipments(*)')
-            .eq('id', data.receiptId)
-            .single();
-            
-          if (receiptError) throw receiptError;
+          const { data: receiptData, error: receiptError } = await findReceipt(data.receiptId);
+          if (receiptError || !receiptData) throw receiptError || new Error('Receipt could not be found');
           receipt = receiptData;
           setShipmentData(receiptData.shipments);
         }

@@ -11,6 +11,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { collectionPriceRows, collectionEvidence } from '../../../src/utils/driverCollection';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useAdminRegion } from '../context/AdminRegionContext';
 import { colors, radius, spacing } from '../theme';
 import {
   Shipment, STATUS_OPTIONS, statusStyle,
@@ -102,6 +103,7 @@ function formFrom(shipment: Shipment, resolved: ResolvedCollection): DetailsForm
 
 export default function ShipmentDetailScreen({ route, navigation }: Props) {
   const { dashboardRole, session, profile } = useAuth();
+  const region = useAdminRegion();
   const [shipment, setShipment] = useState<Shipment>(route.params.shipment);
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState(route.params.shipment.status);
@@ -280,7 +282,9 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
     if (selected === shipment.status) return;
     setBusy(true);
     try {
-      const { error } = await supabase.from('shipments').update({ status: selected, updated_at: new Date().toISOString() }).eq('id', shipment.id);
+      const { error } = region
+        ? await supabase.rpc('bulk_update_shipments', { p_ids: [shipment.id], p_status: selected })
+        : await supabase.from('shipments').update({ status: selected, updated_at: new Date().toISOString() }).eq('id', shipment.id);
       if (error) throw error;
       try {
         const whatsappNumber = meta.whatsappNumber;
@@ -309,7 +313,7 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
    */
   const confirmed = Boolean(meta.confirmation?.confirmedAt);
   // Only the desk that makes the confirmation call can lock a booking.
-  const canConfirm = dashboardRole === 'admin';
+  const canConfirm = dashboardRole === 'admin' || Boolean(region);
 
   const writeMetadata = async (patch: any, extra: Record<string, unknown> = {}) => {
     const metadata = { ...(shipment.metadata || {}), ...patch };
@@ -1132,9 +1136,9 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
                   <Text style={styles.btnOutlineText}>Update Status</Text>
                 </Pressable>
               )}
-              <Pressable style={[styles.btn, styles.btnDanger, busy && { opacity: 0.5 }]} onPress={confirmDelete} disabled={busy}>
+              {!region && <Pressable style={[styles.btn, styles.btnDanger, busy && { opacity: 0.5 }]} onPress={confirmDelete} disabled={busy}>
                 <Text style={styles.btnDangerText}>Delete</Text>
-              </Pressable>
+              </Pressable>}
             </View>
           )}
         </View>

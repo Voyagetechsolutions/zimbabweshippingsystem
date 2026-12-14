@@ -56,7 +56,7 @@ export default function QuoteScreen() {
         quote_items: cleanItems.map((item, index) => ({ item: index + 1, description: item, amount: null })),
         request_type: returningResident ? 'returning_resident' : 'custom',
         category: returningResident ? 'Returning resident' : 'Customer app',
-        sender_details: returningResident ? { plannedMoveDate: moveDate.trim(), leftZimbabwe: leftZimbabwe.trim() } : {},
+        sender_details: { country, ...(returningResident ? { plannedMoveDate: moveDate.trim(), leftZimbabwe: leftZimbabwe.trim() } : {}) },
         recipient_details: returningResident ? { destination: destination.trim() } : {},
         currency: country === 'Ireland' ? 'EUR' : 'GBP',
         status: 'pending',

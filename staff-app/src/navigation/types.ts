@@ -26,6 +26,7 @@ export type DriverStopParam = {
 };
 
 export type DriverStackParams = {
+  RoutePlan: {date?:string} | undefined;
   TodayRun: undefined;
   CompletedCollections: undefined;
   PendingCollections: undefined;

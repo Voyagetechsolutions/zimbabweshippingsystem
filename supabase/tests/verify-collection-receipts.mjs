@@ -110,4 +110,56 @@ await test('New submission requires a known invoice version and explicit final f
 await test('All new evidence tables enforce RLS and public RPCs exclude anonymous execution',async()=>{const names=['collection_submission_receipts','collection_completion_receipts','collection_payment_keys','collection_zero_price_approvals','collection_sync_attempts','collection_invoice_changes','collection_office_reviews','invoice_payment_identifiers'];for(const name of names){assert.equal((await q('select relrowsecurity from pg_class where oid=$1::regclass',[name]))[0].relrowsecurity,true);assert.equal((await q("select has_table_privilege('authenticated',$1,'INSERT,UPDATE,DELETE') allowed",[name]))[0].allowed,false);}for(const name of ['submit_driver_collection_v2','report_collection_sync','collection_reconciliation','approve_collection_zero_price','confirm_collection_office_review']){const rows=await q("select has_function_privilege('anon',p.oid,'EXECUTE') allowed from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname=$1",[name]);assert.ok(rows.length);assert.ok(rows.every(r=>!r.allowed));}});
 await test('Inactive office accounts cannot read the new financial reconciliation or its evidence',async()=>{await uid(admin);await q('update profiles set staff_active=false where id=$1',[admin]);await assert.rejects(q('select collection_reconciliation(null,null,1000,0)'),/Office financial/);await db.exec('set role authenticated');assert.equal((await q('select count(*)::int n from collection_completion_receipts'))[0].n,0);await db.exec('reset role');await q('update profiles set staff_active=true where id=$1',[admin]);});
 await test('New shipment inserts cannot bypass global payment identifier uniqueness',async()=>{const f=await fixture();await submitV2(f);const inv=(await metadata(f)).invoice;await uid(admin);await assert.rejects(q('insert into shipments(user_id,metadata) values($1,$2::jsonb)',[other,JSON.stringify({invoice:inv})]),/another shipment/);});
+const workflowMigration=fs.readFileSync('supabase/migrations/20261126135354_stable_booking_regions_and_collection_receipts.sql','utf8');
+// Exercise the response contract when a BEFORE trigger enriches invoice JSON.
+// Production due-date enrichment is conditional; this deterministic fixture
+// verifies that returning pre-trigger JSON can never poison the next baseline.
+await db.exec(`create function qa_invoice_enrichment() returns trigger language plpgsql as $$begin new.metadata:=jsonb_set(new.metadata,'{invoice,serverVerified}','true');return new;end $$;
+create trigger qa_invoice_enrichment before update of metadata on shipments for each row execute function qa_invoice_enrichment();`);
+if(!process.env.COLLECTION_BASELINE)await db.exec(workflowMigration.slice(workflowMigration.indexOf('CREATE OR REPLACE FUNCTION private.save_driver_collection_checked')));
+await test('Save then complete uses the trigger-normalized receipt snapshot without a false office conflict',async()=>{
+ const f=await fixture();
+ const saved=await submitV2(f,'save-before-complete-'+f.tid,finalInput,false);
+ const current=(await metadata(f)).invoice;
+ assert.deepEqual(saved.invoice,current,'Server response must match the normalized stored invoice');
+ assert.deepEqual((await q('select invoice_snapshot from collection_submission_receipts where id=$1',[saved.receiptId]))[0].invoice_snapshot,current);
+ const payload={...finalInput,amountPaid:0,expectedInvoice:saved.invoice};
+ const done=await submitV2(f,'complete-after-save-'+f.tid,payload);
+ assert.ok(done.completionReceiptId);
+ assert.equal((await q('select status from driver_run_stops where id=$1',[f.tid]))[0].status,'completed');
+ assert.equal((await metadata(f)).invoice.payments.length,1);
+ await submitV2(f,'complete-after-save-'+f.tid,payload);
+ assert.equal((await metadata(f)).invoice.payments.length,1,'Retry must not duplicate cash');
+});
+await test('A genuine office edit after a save still rejects stale completion and preserves arrival',async()=>{
+ const f=await fixture();const saved=await submitV2(f,'saved-'+f.tid,finalInput,false);
+ await uid(admin);await q("update shipments set metadata=jsonb_set(metadata,'{invoice,notes}','\"Office correction\"') where id=$1",[f.sid]);await uid(driver);
+ await assert.rejects(submitV2(f,'stale-'+f.tid,{...finalInput,amountPaid:0,expectedInvoice:saved.invoice}),/office changed/i);
+ assert.equal((await q('select status from driver_run_stops where id=$1',[f.tid]))[0].status,'arrived');
+ assert.equal((await q('select count(*)::int n from collection_completion_receipts where stop_id=$1',[f.tid]))[0].n,0);
+});
+// Exercise new recovery against the actual invoice/payment/receipt trigger stack above.
+const dispatch=fs.readFileSync('supabase/migrations/20261203102614_collection_dispatch_integrity_and_route_order.sql','utf8');
+await db.exec(`alter table shipments add column if not exists created_at timestamptz default now()-interval '60 days';
+create or replace function private.assert_regional_shipment(p_id uuid) returns void language plpgsql as $$begin return;end$$;`);
+await db.exec(dispatch.slice(dispatch.indexOf('create table private.collection_recovery_approvals'),dispatch.indexOf('create or replace function private.request_collection_sync')));
+await test('Verified office recovery reuses the actual financial receipt without changing cash or invoice amounts',async()=>{
+ const f=await fixture();await submitV2(f,'recovery-save-'+f.tid,finalInput,false);const before=await metadata(f);
+ await uid(admin);await assert.rejects(q("update driver_run_stops set status='completed' where id=$1",[f.tid]),/Assigned driver or verified office/);
+ await q('select recover_collection_completion($1,$2::jsonb,$3,now())',[f.tid,JSON.stringify(before.invoice),'Checked original signed paper and driver confirmation']);
+ const after=await metadata(f);assert.deepEqual(after.invoice,before.invoice);assert.equal(after.invoice.payments.length,1);
+ assert.equal((await q('select count(*)::int n from collection_completion_receipts where stop_id=$1',[f.tid]))[0].n,1);
+ await q('select recover_collection_completion($1,$2::jsonb,$3,now())',[f.tid,JSON.stringify(before.invoice),'Checked original signed paper and driver confirmation']);
+ assert.deepEqual((await metadata(f)).invoice,before.invoice);
+});
+await test('Office recovery cannot create missing driver prices or bypass confirmed financial receipt requirements',async()=>{
+ const f=await fixture();const before=await metadata(f);await uid(admin);
+ await assert.rejects(q('select recover_collection_completion($1,$2::jsonb,$3,now())',[f.tid,JSON.stringify(before.invoice),'Checked current invoice but original driver receipt is missing']),/confirmed financial receipt/);
+ assert.equal((await q('select status from driver_run_stops where id=$1',[f.tid]))[0].status,'arrived');assert.deepEqual(await metadata(f),before);
+});
+await db.exec(fs.readFileSync('supabase/migrations/20261203104836_collection_device_capture_time.sql','utf8'));
+await test('Device capture time is retained separately from server receipt time without duplicating cash',async()=>{
+ const f=await fixture();const captured='2026-11-20T09:30:00.000Z';await submitV2(f,'device-time-'+f.tid,{...finalInput,deviceCollectedAt:captured});
+ const receipt=(await q('select device_collected_at,created_at from collection_completion_receipts where stop_id=$1',[f.tid]))[0];assert.equal(new Date(receipt.device_collected_at).toISOString(),captured);assert.ok(receipt.created_at);assert.equal((await metadata(f)).invoice.payments.length,1);
+});
 console.log(`${passed} PostgreSQL regression checks passed`);await db.close();

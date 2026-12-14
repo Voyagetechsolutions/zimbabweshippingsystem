@@ -22,3 +22,15 @@ it('rejects queue storage failure so the UI cannot claim a saved photo',async()=
   mocks.setItem.mockRejectedValue(new Error('Disk full'));
   await expect(queuePhoto({uri:'file://photo.jpg',proofType:'pickup_departure',stopId:'stop',shipmentId:'shipment',driverId:'driver'})).rejects.toThrow('Disk full');
 });
+it('preserves missing photos as recoverable errors instead of deleting evidence',async()=>{
+ await queuePhoto({uri:'file://lost.jpg',proofType:'seal',stopId:'stop',shipmentId:'shipment',driverId:'driver'});
+ vi.mocked(fetch).mockRejectedValue(new Error('File unavailable'));
+ expect(await flushPhotoQueue()).toMatchObject({uploaded:0,dropped:0,remaining:1});expect(JSON.parse(raw!)[0].lastError).toBeTruthy();
+});
+it('preserves a newly queued goods photo while an earlier seal photo uploads',async()=>{
+ await queuePhoto({uri:'file://seal.jpg',proofType:'seal',stopId:'stop',shipmentId:'shipment',driverId:'driver'});
+ let release:()=>void=()=>{};mocks.upload.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve({error:null});}));mocks.rpc.mockResolvedValue({error:null});
+ const flush=flushPhotoQueue();await vi.waitFor(()=>expect(mocks.upload).toHaveBeenCalled());
+ await queuePhoto({uri:'file://goods.jpg',proofType:'pickup_departure',stopId:'stop',shipmentId:'shipment',driverId:'driver'});
+ release();await flush;expect(JSON.parse(raw!)).toHaveLength(1);expect(JSON.parse(raw!)[0].proofType).toBe('pickup_departure');
+});

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Check, ArrowRight, Banknote, Package, MessageSquare, Box } from 'lucide-react';
 import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
+import { cataloguePriceTiers, quantityTierLabel } from '@/utils/cataloguePricing';
 
 const PricingSection = () => {
   const navigate = useNavigate();
@@ -70,16 +71,16 @@ const PricingSection = () => {
 
                 {/* Pricing */}
                 <div className="space-y-4 mb-6">
-                  <div className="flex justify-between items-center p-4 bg-green-50 dark:bg-green-900/20 rounded-lg">
+                  {cataloguePriceTiers(drum,selectedRegion==='uk'?'United Kingdom':'Ireland').map(tier=><div key={tier.minQuantity} className="flex justify-between items-center p-4 bg-green-50 dark:bg-green-900/20 rounded-lg">
                     <div>
-                      <span className="font-semibold text-gray-900 dark:text-white">1+ drums</span>
+                      <span className="font-semibold text-gray-900 dark:text-white">{quantityTierLabel(tier)}</span>
                       <span className="text-sm text-gray-500 ml-2">Per drum</span>
                     </div>
                     <span className={`text-3xl font-bold ${selectedRegion === 'uk' ? 'text-zim-green' : 'text-emerald-600'}`}>
-                      {selectedRegion === 'uk' ? `£${drum?.priceUK ?? '—'}` : `€${drum?.priceIE ?? '—'}`}
+                      {selectedRegion === 'uk' ? `£${tier.unitPrice}` : `€${tier.unitPrice}`}
                       <span className="text-sm font-normal text-gray-500">/each</span>
                     </span>
-                  </div>
+                  </div>)}
                 </div>
 
 

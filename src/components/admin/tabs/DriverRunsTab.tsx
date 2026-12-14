@@ -74,6 +74,13 @@ export default function DriverRunsTab() {
           onOpenRun={(runId) => open({ kind: 'run', runId })}
           onBuild={(day, runType) => open({ kind: 'build', date: day, runType })}
           onOpenGroups={() => open({ kind: 'groups' })}
+          onOpenCollection={(group) => {
+            if (group.driverRunId && (group.status === 'active' || group.status === 'completed')) {
+              open({ kind: 'run', runId: group.driverRunId });
+            } else {
+              open({ kind: 'build', date: group.date, collectionRunId: group.id, routeName: group.route });
+            }
+          }}
         /></>
       );
   }

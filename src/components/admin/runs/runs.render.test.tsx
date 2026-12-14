@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import RouteBuilder from './RouteBuilder';
 import RunDetailView from './RunDetailView';
+import DispatchBoard from './DispatchBoard';
 import type { BuilderData } from '@/lib/dispatch';
+import { useCollectionCalendar } from '@/utils/collectionCalendar';
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -11,19 +13,24 @@ const mocks = vi.hoisted(() => ({
   loadRunDetail: vi.fn(),
   reorderStop: vi.fn(),
   removeStop: vi.fn(),
+  calendar: vi.fn(),
+  loadDispatchBoard: vi.fn(),
+  assignCollectionRunDriver: vi.fn(),
 }));
 
 vi.mock('@/integrations/supabase/client', () => {
   const channel: any = {};
   channel.on = () => channel;
   channel.subscribe = () => channel;
-  return { supabase: { channel: () => channel, removeChannel: vi.fn() } };
+  return { supabase: { channel: () => channel, removeChannel: vi.fn(), rpc: mocks.calendar } };
 });
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'admin-1' } }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('./DispatchMap', () => ({ default: () => <div data-testid="map" /> }));
 vi.mock('@/lib/dispatch', () => ({
   loadBuilderData: mocks.loadBuilderData,
+  loadDispatchBoard: mocks.loadDispatchBoard,
+  assignCollectionRunDriver: mocks.assignCollectionRunDriver,
   saveRoute: mocks.saveRoute,
   loadRunDetail: mocks.loadRunDetail,
   reorderStop: mocks.reorderStop,
@@ -45,6 +52,42 @@ const shipment = (id: string, first: string, last: string) => ({
 const driver = (id: string, name: string) => ({
   id, full_name: name, email: null, phone_number: null, driver_type: 'pickup', role: 'customer', is_admin: true,
   on_leave: false, staff_active: true, vehicle_label: null,
+});
+
+it('shows a collection only on its scheduled day and opens the exact group', async () => {
+  const northampton = { id:'group-nn', date:'2026-09-19', route:'Northampton', count:6, status:'planned', driverRunId:null, driverName:null };
+  mocks.calendar.mockResolvedValue({ data:{groups:[northampton],needsReview:2}, error:null });
+  mocks.loadDispatchBoard.mockResolvedValue({ drivers:[], runs:[], stops:[], attendance:[], claims:[], shipments:[], schedules:[], positions:[], presence:[] });
+  const openGroup = vi.fn();
+  const changeDate = vi.fn();
+  const board = (date: string) => <DispatchBoard date={date} onDateChange={changeDate} onOpenRun={vi.fn()}
+    onBuild={vi.fn()} onOpenGroups={vi.fn()} onOpenCollection={openGroup} />;
+  const view = render(board('2026-09-18'));
+  const saturday = await screen.findByRole('button', { name:'Sat 19 6 collections' });
+  expect(saturday).toHaveAttribute('aria-pressed','false');
+  expect(screen.queryByRole('button',{name:'Northampton'})).not.toBeInTheDocument();
+  fireEvent.click(saturday);
+  expect(changeDate).toHaveBeenCalledWith('2026-09-19');
+  view.rerender(board('2026-09-19'));
+  expect(await screen.findByRole('button', { name:'Sat 19 6 collections' })).toHaveAttribute('aria-pressed','true');
+  fireEvent.click(await screen.findByRole('button', { name:'Northampton' }));
+  expect(openGroup).toHaveBeenCalledWith(northampton);
+});
+
+it('keeps the last good collection counts on a failed refresh and clears them when the workspace changes', async () => {
+  const group = { id:'group-uk', date:'2026-09-19', route:'Birmingham', count:2, status:'planned', driverRunId:null, driverName:null };
+  const load = vi.fn().mockResolvedValueOnce({data:{groups:[group],needsReview:0},error:null})
+    .mockResolvedValue({data:null,error:new Error('offline')});
+  const { result, rerender } = renderHook(({ scope }) => useCollectionCalendar(load, '2026-09-19', true, scope), {
+    initialProps: {scope:'staff:UK'},
+  });
+  await waitFor(() => expect(result.current.groups).toEqual([group]));
+  act(() => result.current.refresh());
+  await waitFor(() => expect(result.current.stale).toBe(true));
+  expect(result.current.groups).toEqual([group]);
+  rerender({scope:'staff:Ireland'});
+  expect(result.current.groups).toEqual([]);
+  await waitFor(() => expect(result.current.failed).toBe(true));
 });
 
 function builderData(): BuilderData {

@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { matchesShipmentQuery } from '../lib/shipmentSearch';
 import { customerActivityTypes } from './admin/CustomerActivityScreen';
 import { useAuth } from '../context/AuthContext';
+import { useAdminRegion } from '../context/AdminRegionContext';
 import { Card, SectionTitle, StatusBadge, CountryChips } from '../components/ui';
 import { colors, radius, spacing, shadow, type as typeScale } from '../theme';
 import {
@@ -51,6 +52,7 @@ function todayIso(offsetDays = 0) {
 
 export default function AdminDashboardScreen() {
   const { profile, session } = useAuth();
+  const region = useAdminRegion();
   const userId = session?.user.id;
   const [unreadActivity, setUnreadActivity] = useState<number | null>(null);
   const navigation = useNavigation<any>();
@@ -71,20 +73,22 @@ export default function AdminDashboardScreen() {
     setError(null);
     try {
       const [ship, pay, proofs, runs, eventRows] = await Promise.all([
-        supabase.from('shipments').select('id, tracking_number, customer_reference, status, created_at, metadata').order('created_at', { ascending: false }),
+        supabase.from('shipments').select('id, tracking_number, customer_reference, status, created_at, metadata').is('deleted_at', null).order('created_at', { ascending: false }),
         supabase.from('payments').select('amount, currency, payment_status, reconciled_at'),
         supabase.from('payment_proofs').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
         supabase.from('driver_runs').select('id', { count: 'exact', head: true }).eq('run_date', todayIso()),
         supabase.from('shipment_events').select('event_type, new_status, created_at, details').order('created_at', { ascending: false }).limit(6),
       ]);
-      if (ship.error) throw ship.error;
+      for (const result of [ship, pay, proofs, runs, eventRows]) {
+        if (result.error) throw result.error;
+      }
       setShipments((ship.data as Shipment[]) || []);
       const unreconciled = ((pay.data || []) as any[])
         .filter((p) => PAID_STATUSES.has(String(p.payment_status || '').toLowerCase()))
         .filter((p) => !p.reconciled_at).length;
       setPaymentsWaiting((proofs.count || 0) + unreconciled);
       setRunsToday(runs.count || 0);
-      setEvents(eventRows.error ? [] : (eventRows.data || []));
+      setEvents(eventRows.data || []);
     } catch (e: any) {
       console.error('Dashboard load failed:', e);
       setError(e?.message || 'Failed to load dashboard');
@@ -124,7 +128,7 @@ export default function AdminDashboardScreen() {
 
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
 
-  const filtered = useMemo(() => shipments.filter((s) => matchesCountry(s.metadata, country)), [shipments, country]);
+  const filtered = useMemo(() => shipments.filter((s) => region || matchesCountry(s.metadata, country)), [shipments, country, region]);
 
   const searchResults = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -175,6 +179,7 @@ export default function AdminDashboardScreen() {
           <View style={{ flex: 1 }}>
             <Text style={styles.greeting}>{greeting()},</Text>
             <Text style={styles.operatorName}>{profile?.full_name || 'Admin'}</Text>
+            {region && <Text style={styles.date}>{region} operations</Text>}
             <Text style={styles.date}>{todayLabel()}</Text>
           </View>
           <Pressable style={styles.profileButton} onPress={() => navigation.navigate('Menu')}>
@@ -284,7 +289,7 @@ export default function AdminDashboardScreen() {
         <View>
           <View style={styles.recentHeader}>
             <SectionTitle>Recent shipments</SectionTitle>
-            <CountryChips value={country} onChange={setCountry} />
+            {!region && <CountryChips value={country} onChange={setCountry} />}
           </View>
           <Card style={{ padding: 0 }}>
             {recent.length === 0 ? (

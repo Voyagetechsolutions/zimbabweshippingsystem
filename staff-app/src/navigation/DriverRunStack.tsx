@@ -6,7 +6,7 @@ import CollectionScannerScreen from '../screens/CollectionScannerScreen';
 import DriverDepotHandoverScreen from '../screens/DriverDepotHandoverScreen';
 import { DriverReportIssueScreen, DriverRouteMapScreen, DriverRunOverviewScreen, DriverRunSummaryScreen, DriverStopDetailsScreen } from '../screens/DriverExperienceScreens';
 import CollectionsAheadScreen from '../screens/CollectionsAheadScreen';
-import DriverRouteScreen from '../screens/DriverRouteScreen';
+import DriverRouteScreen from '../screens/DriverSequenceScreen';
 import DriverSearchScreen from '../screens/DriverSearchScreen';
 import type { DriverRunStackParams } from './types';
 import { colors } from '../theme';

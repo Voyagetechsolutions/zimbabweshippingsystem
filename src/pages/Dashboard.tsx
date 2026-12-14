@@ -7,6 +7,12 @@ import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { Button } from '@/components/ui/button';
 import { Link } from 'react-router-dom';
+import { supabase } from '@/integrations/supabase/client';
+import { useWorkspaceRole } from '@/utils/useWorkspaceRole';
+import type { WorkspaceRpc } from '@/utils/useAdminWorkspace';
+
+const workspaceRpc: WorkspaceRpc = (name, args) => supabase.rpc(name as never, args as never);
+const AdminWorkspace = lazy(() => import('@/components/admin/AdminWorkspace'));
 
 // Each staff dashboard is its own chunk. Admin is by far the largest, so a
 // driver on depot wifi should never have to download it to see their route.
@@ -28,6 +34,8 @@ function DashboardSpinner({ label }: { label: string }) {
 const Dashboard = () => {
   const { user, loading } = useAuth();
   const { staffRole, loading: roleLoading } = useStaffRole();
+  const workspace = useWorkspaceRole(user?.id, workspaceRpc);
+  const [companyToolsFor, setCompanyToolsFor] = React.useState<string | null>(null);
 
   // Loading state
   if (loading) {
@@ -69,10 +77,23 @@ const Dashboard = () => {
   // Staff dashboards are full-viewport with their own chrome — skip the public
   // Navbar/Footer. Wait for the role before choosing, so a finance or driver
   // account never flashes the customer dashboard on the way in.
-  if (roleLoading) return <DashboardSpinner label="Loading your dashboard..." />;
+  if (roleLoading || workspace.loading) return <DashboardSpinner label="Loading your dashboard..." />;
+  if (workspace.error) return <div className="mx-auto max-w-md space-y-4 p-8">
+    <p role="alert">Could not verify your dashboard access. Please try again.</p>
+    <Button onClick={workspace.retry}>Try again</Button>
+  </div>;
+  if (workspace.role && (workspace.role !== 'Company' || companyToolsFor !== user.id)) {
+    return <Suspense fallback={<DashboardSpinner label="Loading your workspace…" />}>
+      <AdminWorkspace key={`${user.id}-${workspace.role}`} role={workspace.role}
+        openCompanyTools={workspace.role === 'Company' ? () => setCompanyToolsFor(user.id) : undefined} />
+    </Suspense>;
+  }
   if (staffRole === 'admin') {
     return (
       <Suspense fallback={<DashboardSpinner label="Loading the admin dashboard..." />}>
+        {workspace.role === 'Company' && <div className="border-b p-2">
+          <Button variant="outline" onClick={() => setCompanyToolsFor(null)}>Back to Company Admin</Button>
+        </div>}
         <AdminDashboardContent />
       </Suspense>
     );

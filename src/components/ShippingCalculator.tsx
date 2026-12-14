@@ -1,3 +1,4 @@
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -21,7 +22,7 @@ const ShippingCalculator: React.FC = () => {
   });
   const { formatPrice } = useShipping();
   const { config: business } = useBusinessConfiguration();
-  const drumPrice = Number(business.catalogue.find((item) => item.id === 'plastic_drum')?.priceUK) || 0;
+  const drumPrice = catalogueUnitPrice(business.catalogue.find(item=>item.id==='plastic_drum'),'United Kingdom',Number(drumQuantity)) ?? 0;
   const deliveryFee = business.fees.doorDeliveryPerAddress;
 
   const handleCheckboxChange = (e: React.ChangeEvent<HTMLInputElement>) => {

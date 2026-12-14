@@ -1,3 +1,4 @@
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 import React, { useState } from 'react';
 import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
 import { Progress } from '@/components/ui/progress';
@@ -77,9 +78,9 @@ interface SimpleBookingFormProps {
 
 const SimpleBookingForm: React.FC<SimpleBookingFormProps> = ({ onComplete }) => {
   const { config: business } = useBusinessConfiguration();
-  const drumPrice=Number(business.catalogue.find((item)=>item.id==='plastic_drum')?.priceUK)||0;
   const [currentStep, setCurrentStep] = useState(1);
   const [data, setData] = useState<BookingData>(initialData);
+  const drumPrice=catalogueUnitPrice(business.catalogue.find(item=>item.id==='plastic_drum'),'United Kingdom',data.shipment.drums) ?? 0;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { toast } = useToast();
 

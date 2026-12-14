@@ -6,6 +6,7 @@ import { Alert } from '../../lib/alerts';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
+import { useAdminRegion } from '../../context/AdminRegionContext';
 import { colors, radius, spacing } from '../../theme';
 import { Shipment, customerRef, senderName, senderPhone } from '../../lib/shipment';
 import {
@@ -34,6 +35,7 @@ function stopBadge(status: string) {
 }
 
 export default function RunDetailScreen({ route, navigation }: Props) {
+  const region = useAdminRegion();
   const { runId } = route.params;
   const [run, setRun] = useState<any>(null);
   const [driver, setDriver] = useState<any>(null);
@@ -60,11 +62,19 @@ export default function RunDetailScreen({ route, navigation }: Props) {
     }
     setBusy(true);
     try {
-      const { data, error: saveError } = await supabase.from('driver_runs').update({
-        route_name: runForm.route_name.trim(), vehicle_label: runForm.vehicle_label.trim() || null,
-        scheduled_start: start || null, scheduled_end: end || null, updated_at: new Date().toISOString(),
-      }).eq('id', runId).eq('status', run.status).select('id').single();
-      if (saveError || !data) throw saveError || new Error('The run changed. Refresh and try again.');
+      if (region) {
+        const { error: saveError } = await supabase.rpc('regional_edit_run', {
+          p_run_id: runId, p_expected_status: run.status, p_route: runForm.route_name.trim(),
+          p_vehicle: runForm.vehicle_label.trim() || null, p_start: start || null, p_end: end || null,
+        });
+        if (saveError) throw saveError;
+      } else {
+        const { data, error: saveError } = await supabase.from('driver_runs').update({
+          route_name: runForm.route_name.trim(), vehicle_label: runForm.vehicle_label.trim() || null,
+          scheduled_start: start || null, scheduled_end: end || null, updated_at: new Date().toISOString(),
+        }).eq('id', runId).eq('status', run.status).select('id').single();
+        if (saveError || !data) throw saveError || new Error('The run changed. Refresh and try again.');
+      }
       setEditOpen(false); await load();
       Alert.alert('Route updated', 'The driver will see the updated route details.');
     } catch (e: any) { Alert.alert('Could not edit route', e?.message); }
@@ -176,13 +186,18 @@ export default function RunDetailScreen({ route, navigation }: Props) {
         text: 'Cancel run', style: 'destructive', onPress: async () => {
           setBusy(true);
           try {
-            const open = stops.filter((s) => !['completed', 'failed'].includes(s.status));
-            for (const stop of open) {
-              await supabase.rpc('remove_run_stop', { p_stop_id: stop.id });
+            if (region) {
+              const { error } = await supabase.rpc('regional_cancel_run', { p_run_id: runId });
+              if (error) throw error;
+            } else {
+              const open = stops.filter((s) => !['completed', 'failed'].includes(s.status));
+              for (const stop of open) {
+                await supabase.rpc('remove_run_stop', { p_stop_id: stop.id });
+              }
+              const { error: updateError } = await supabase.from('driver_runs')
+                .update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', runId);
+              if (updateError) throw updateError;
             }
-            const { error: updateError } = await supabase.from('driver_runs')
-              .update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', runId);
-            if (updateError) throw updateError;
             Alert.alert('Run cancelled', 'Open stops are back in the unassigned pool.', [{ text: 'Done', onPress: () => navigation.goBack() }]);
           } catch (e: any) { Alert.alert('Could not cancel run', e?.message); }
           finally { setBusy(false); }
@@ -280,6 +295,7 @@ export default function RunDetailScreen({ route, navigation }: Props) {
               <Text style={styles.stopName}>{senderName(shipment)}</Text>
               <Text style={styles.meta} numberOfLines={2}>{stop.address || '—'}</Text>
               <Text style={styles.meta}>{stop.stop_type === 'delivery' ? 'Delivery' : 'Collection'}{stop.completed_at ? ` · done ${new Date(stop.completed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</Text>
+              {stop.stop_type === 'collection' && stop.status === 'arrived' ? <Text style={styles.exception}>Collection unfinished. Arrival recorded; the driver must finish the handover and receive a completion receipt.</Text> : null}
               {description ? <Text style={styles.goods} numberOfLines={3}>{description}</Text> : null}
               {hasIssuedInvoice(shipment) ? <Text style={styles.meta}>Charged {invoiceSymbol(getInvoice(shipment).currency)}{getPaymentSummary(getInvoice(shipment)).total.toFixed(2)} · Received {invoiceSymbol(getInvoice(shipment).currency)}{getPaymentSummary(getInvoice(shipment)).paidAmount.toFixed(2)} · Owing {invoiceSymbol(getInvoice(shipment).currency)}{getPaymentSummary(getInvoice(shipment)).balance.toFixed(2)}</Text> : null}
               {stop.status === 'failed' ? (

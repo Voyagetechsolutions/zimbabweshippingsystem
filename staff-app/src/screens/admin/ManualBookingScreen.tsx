@@ -1,15 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { collectionSelectionChanged, useBookingCollections, validPickupPostcode } from '../../../../src/utils/bookingCollections';
+import CollectionChoice from '../../components/CollectionChoice';
+import { catalogueUnitPrice } from '../../../../src/utils/cataloguePricing';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useAdminRegion } from '../../context/AdminRegionContext';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, Switch } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
 // fewer, but visible on web and scrollable when Android would drop the rest.
 import { Alert } from '../../lib/alerts';
 import { supabase } from '../../lib/supabase';
 import { colors, radius, spacing } from '../../theme';
-import { useRoute } from '@react-navigation/native';
-import { loadStaffBusinessConfig, type StaffBusinessConfig } from '../../lib/businessConfig';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { useStaffBusinessConfig } from '../../lib/businessConfig';
 
-// Mirrors the website's booking submit: shipments + payments + receipts rows
-// with the same metadata shape, so the booking shows up everywhere.
+const loadBookingCollections = (country: string, postcode: string, city: string) =>
+  supabase.rpc('booking_collection_options', { p_country: country, p_postcode: postcode, p_city: city });
 
 function trackingNumber() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -34,10 +38,12 @@ export type BookingPrefill = {
 };
 
 export default function ManualBookingScreen() {
+  const navigation = useNavigation<any>();
   const prefill = ((useRoute().params || {}) as { prefill?: BookingPrefill }).prefill;
-  const [business, setBusiness] = useState<StaffBusinessConfig | null>(null);
-  const [configError, setConfigError] = useState<string | null>(null);
-  const [country, setCountry] = useState<'England' | 'Ireland'>('England');
+  const {config:business,error:configError}=useStaffBusinessConfig();
+  const region = useAdminRegion();
+  const [selectedCountry, setCountry] = useState<'England' | 'Ireland'>('England');
+  const country = region === 'UK' ? 'England' : region ?? selectedCountry;
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
@@ -45,6 +51,9 @@ export default function ManualBookingScreen() {
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [postcode, setPostcode] = useState('');
+  const collection = useBookingCollections(loadBookingCollections, country, postcode, city);
+  const request = useRef<{ tracking: string; timestamp: number } | undefined>(undefined);
+  const saving = useRef(false);
   const [rxName, setRxName] = useState('');
   const [rxPhone, setRxPhone] = useState('');
   const [rxAddress, setRxAddress] = useState('');
@@ -107,16 +116,16 @@ export default function ManualBookingScreen() {
   const currency = country === 'Ireland' ? 'EUR' : 'GBP';
   const symbol = country === 'Ireland' ? '€' : '£';
 
-  useEffect(() => { loadStaffBusinessConfig().then((next) => { setBusiness(next); setPayment(next.payments.methods[0]?.label || ''); }).catch((e) => setConfigError(e?.message || 'Could not load business settings.')); }, []);
+  useEffect(()=>{if(business)setPayment(current=>current||business.payments.methods[0]?.label||'');},[business]);
   useEffect(() => {
     if (!business) return;
     const localPrice = (id: string) => {
       const row = business.catalogue.find((item) => item.id === id);
       return country === 'Ireland' ? row?.priceIE : row?.priceUK;
     };
-    const drum = localPrice('plastic_drum'); const trunk = localPrice('trunk'); const seal = localPrice('seal');
+    const drum = catalogueUnitPrice(business.catalogue.find(item=>item.id==='plastic_drum'),country,Number(drums)); const trunk = localPrice('trunk'); const seal = localPrice('seal');
     setDrumPrice(drum == null ? '' : String(drum)); setTrunkPrice(trunk == null ? '' : String(trunk)); setSealPrice(seal == null ? '' : String(seal));
-  }, [business, country]);
+  }, [business, country, drums]);
 
   const totals = useMemo(() => {
     const dQty = parseInt(drums, 10) || 0;
@@ -140,6 +149,11 @@ export default function ManualBookingScreen() {
   }, [drums, trunks, drumPrice, trunkPrice, sealPrice, wantSeal, payment, business, otherItems]);
 
   const submit = async () => {
+    if (saving.current || collection.loading || collection.failed) return;
+    if (!validPickupPostcode(postcode, country)) {
+      Alert.alert('Pickup postcode required', 'Enter the complete postcode or Eircode for the pickup address.');
+      return;
+    }
     if (!firstName.trim() || !phone.trim() || !address.trim() || !city.trim()) {
       Alert.alert('Missing details', 'Sender name, phone, address and city are required.');
       return;
@@ -157,26 +171,33 @@ export default function ManualBookingScreen() {
       return;
     }
 
+    saving.current = true;
     setBusy(true);
     try {
-      const tn = trackingNumber();
-      const ts = Date.now();
-      const receiptNumber = `RCP-${String(ts).slice(-10)}`;
-      const transactionId = `TX-${String(ts).slice(-12)}`;
+      const { tracking: tn, timestamp: ts } = request.current ??= { tracking: trackingNumber(), timestamp: Date.now() };
+      const receiptNumber = `RCP-${tn}`;
+      const transactionId = `TX-${tn}`;
       const hasPriced = totals.dQty > 0 || totals.tQty > 0 || totals.otherTotal > 0;
       const paymentMethod = hasPriced ? payment : 'agentQuote';
 
       const sender = {
         firstName: firstName.trim(), lastName: lastName.trim(), email: email.trim() || null,
         phone: phone.trim(), address: address.trim(), city: city.trim(),
-        postcode: postcode.trim() || 'N/A', country,
+        postcode: postcode.trim().toUpperCase(), country,
       };
       const recipient = {
         name: rxName.trim(), phone: rxPhone.trim(), address: rxAddress.trim(),
         city: rxCity.trim(), country: 'Zimbabwe',
       };
+      const selectedCollection = collection.date;
       const metadata = {
         sender, recipient,
+        collection: {
+          route: collection.route?.name ?? null,
+          date: selectedCollection?.date ?? null,
+          dateId: selectedCollection?.id ?? null,
+          periodId: selectedCollection?.periodId ?? null,
+        },
         items: {
           drums: totals.dQty > 0 ? { quantity: totals.dQty, pricePerDrum: totals.dUnit, totalPrice: totals.dQty * totals.dUnit, currency } : null,
           trunks: totals.tQty > 0 ? { quantity: totals.tQty, pricePerTrunk: totals.tUnit, totalPrice: totals.tQty * totals.tUnit, currency } : null,
@@ -215,9 +236,7 @@ export default function ManualBookingScreen() {
         createdAt: new Date(ts).toISOString(),
       };
 
-      const { data: shipmentRow, error: shipErr } = await supabase
-        .from('shipments')
-        .insert({
+      const booking = {
           tracking_number: tn,
           user_id: null,
           // Booking for someone already on file attaches straight to them.
@@ -227,7 +246,8 @@ export default function ManualBookingScreen() {
           ...(prefill?.customerId ? { customer_id: prefill.customerId } : {}),
           origin: `${city.trim()}, ${country}`,
           destination: `${rxCity.trim()}, Zimbabwe`,
-          status: hasPriced ? 'Pending' : 'Awaiting Quote',
+          status: hasPriced ? 'Booking Confirmed' : 'Awaiting Quote',
+          collection_schedule_id: selectedCollection ? collection.route?.id : null,
           goods_description: [
             totals.dQty > 0 ? `${totals.dQty} × Plastic shipping drum (200-220L)` : '',
             totals.tQty > 0 ? `${totals.tQty} × Trunk / storage box` : '',
@@ -236,41 +256,50 @@ export default function ManualBookingScreen() {
           metadata,
           can_modify: true,
           can_cancel: true,
-        })
-        .select()
-        .single();
-      if (shipErr) throw shipErr;
-
-      const { data: paymentRow, error: payErr } = await supabase
-        .from('payments')
-        .insert({
-          user_id: null, shipment_id: shipmentRow.id, amount: totals.final, currency,
+      };
+      const paymentRecord = {
+          user_id: null, amount: totals.final, currency,
           payment_method: paymentMethod, payment_status: 'pending', transaction_id: transactionId,
-        })
-        .select()
-        .single();
-      if (payErr) throw payErr;
+      };
 
-      const { error: rcptErr } = await supabase.from('receipts').insert({
-        user_id: null, shipment_id: shipmentRow.id, payment_id: paymentRow.id,
+      const receipt = {
+        user_id: null,
         receipt_number: receiptNumber, amount: totals.final, currency,
         payment_method: paymentMethod, status: 'pending',
         sender_details: sender, recipient_details: recipient,
         shipment_details: metadata.items,
         payment_info: { paymentMethod, baseAmount: totals.base, finalAmount: totals.final, transactionId },
         collection_info: {
-          pickupAddress: `${address.trim()}, ${city.trim()}, ${postcode.trim() || 'N/A'}`,
+          pickupAddress: `${address.trim()}, ${city.trim()}, ${sender.postcode}`,
           deliveryAddress: `${rxAddress.trim()}, ${rxCity.trim()}, Zimbabwe`,
         },
+      };
+      const { data, error } = await supabase.rpc('create_staff_booking', {
+        p_booking: booking, p_payment: paymentRecord, p_receipt: receipt,
       });
-      if (rcptErr) console.warn('Receipt insert failed (non-fatal):', rcptErr.message);
+      if (error) throw error;
+      if (!data?.shipmentId) throw new Error('The server did not return a booking confirmation.');
+      request.current = undefined;
 
-      Alert.alert('Booking created', `Tracking: ${tn}\nTotal: ${symbol}${totals.final.toFixed(2)}`);
+      Alert.alert('Booking created', `Tracking: ${data.trackingNumber}`, [
+        { text: 'Done' },
+        { text: 'View booking', onPress: async () => {
+          const { data: shipment, error: readError } = await supabase.from('shipments')
+            .select('*').eq('id', data.shipmentId).single();
+          if (readError || !shipment) {
+            Alert.alert('Booking saved', `Open Shipments and search for ${data.trackingNumber}.`);
+            return;
+          }
+          navigation.navigate('ShipmentDetail', { shipment });
+        } },
+      ]);
       // Reset the items but keep the form usable for another booking.
       setDrums('0'); setTrunks('0'); setOtherItems([]); setWantSeal(false);
     } catch (e: any) {
+      if (collectionSelectionChanged(e?.message ?? '')) collection.reload();
       Alert.alert('Booking failed', e?.message || 'Could not create booking');
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };
@@ -281,14 +310,19 @@ export default function ManualBookingScreen() {
     <ScrollView style={styles.safe} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.group}>Collection country</Text>
       <View style={styles.rowWrap}>
-        {(['England', 'Ireland'] as const).map((c) => (
+        {(region ? [country] : ['England', 'Ireland'] as const).map((c) => (
           <Pressable key={c} onPress={() => setCountry(c)} style={[styles.chip, country === c && styles.chipActive]}>
-            <Text style={[styles.chipText, country === c && styles.chipTextActive]}>{c === 'England' ? 'UK (England)' : 'Ireland'}</Text>
+            <Text style={[styles.chipText, country === c && styles.chipTextActive]}>{c === 'England' ? 'United Kingdom' : 'Ireland'}</Text>
           </Pressable>
         ))}
       </View>
 
       <Text style={styles.group}>Sender</Text>
+      {navigation.getState().routeNames.includes('Customers') && (
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Customers')} style={styles.chip}>
+          <Text style={styles.chipText}>Find existing customer</Text>
+        </Pressable>
+      )}
       <View style={styles.rowWrap}>
         <Field style={{ flex: 1 }} label="First name" value={firstName} onChange={setFirstName} />
         <Field style={{ flex: 1 }} label="Last name" value={lastName} onChange={setLastName} />
@@ -298,8 +332,10 @@ export default function ManualBookingScreen() {
       <Field label="Pickup address" value={address} onChange={setAddress} />
       <View style={styles.rowWrap}>
         <Field style={{ flex: 1 }} label="City / town" value={city} onChange={setCity} />
-        <Field style={{ flex: 1 }} label="Postcode" value={postcode} onChange={setPostcode} />
+        <Field style={{ flex: 1 }} label="Postcode / Eircode (required)" value={postcode} onChange={setPostcode} />
       </View>
+
+      <CollectionChoice selection={collection} palette={colors} />
 
       <Text style={styles.group}>Receiver (Zimbabwe)</Text>
       <Field label="Full name" value={rxName} onChange={setRxName} />
@@ -369,7 +405,7 @@ export default function ManualBookingScreen() {
         <Row k="Total" v={`${symbol}${totals.final.toFixed(2)}`} bold />
       </View>
 
-      <Pressable style={[styles.submit, busy && { opacity: 0.6 }]} onPress={submit} disabled={busy}>
+      <Pressable style={[styles.submit, busy && { opacity: 0.6 }]} onPress={submit} disabled={busy || collection.loading || collection.failed}>
         {busy ? <ActivityIndicator color={colors.white} /> : <Text style={styles.submitText}>Create Booking</Text>}
       </Pressable>
     </ScrollView>

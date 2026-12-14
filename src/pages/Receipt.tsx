@@ -1,3 +1,4 @@
+import { findReceipt } from '@/utils/findReceipt';
 import React, { useEffect, useState } from 'react';
 import { useLocation, useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -68,13 +69,9 @@ const Receipt = () => {
         if (receiptId) {
           console.log('Fetching receipt data by ID:', receiptId);
           
-          const { data: receiptFromDb, error: receiptError } = await supabase
-            .from(tableFrom('receipts'))
-            .select('*')
-            .eq('id', receiptId)
-            .single();
-          
-          if (receiptError) {
+          const { data: receiptFromDb, error: receiptError } = await findReceipt(receiptId);
+
+          if (receiptError || !receiptFromDb) {
             console.error('Error fetching receipt:', receiptError);
             setError('Receipt not found');
             return;

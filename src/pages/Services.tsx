@@ -1,3 +1,4 @@
+import { cataloguePriceSummary } from '@/utils/cataloguePricing';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
@@ -26,7 +27,7 @@ const Services = () => {
       title: 'Drum Shipping',
       description: 'Our most popular service. Ship your goods in secure 200-220L drums.',
       features: [
-        `UK: £${drum?.priceUK||0}/drum | Ireland: €${drum?.priceIE||0}/drum`,
+        `UK: ${cataloguePriceSummary(drum,'United Kingdom')} | Ireland: ${cataloguePriceSummary(drum,'Ireland')}`,
         'Free collection across UK & Ireland',
         'Metal coded seal included',
         'Metal coded seal & tracking',

@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { supabase } from '../../lib/supabase';
+import { useAdminRegion } from '../../context/AdminRegionContext';
 import { confirmDelete } from '../../lib/records';
 import { colors, radius, spacing } from '../../theme';
 import { money, shortDate } from '../../lib/format';
@@ -49,6 +50,7 @@ export interface CustomerRecord {
 const FILTERS = ['all', 'active', 'inactive'] as const;
 
 export default function CustomersScreen({ navigation }: Props) {
+  const region = useAdminRegion();
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -58,14 +60,14 @@ export default function CustomersScreen({ navigation }: Props) {
   const [trackingMatches, setTrackingMatches] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
-    let { data, error: rpcError } = await supabase.rpc('admin_customer_list');
-    if (rpcError && isMissingBackend(rpcError)) {
+    let { data, error: rpcError } = await supabase.rpc(region ? 'regional_customer_list' : 'admin_customer_list');
+    if (!region && rpcError && isMissingBackend(rpcError)) {
       ({ data, error: rpcError } = await supabase.rpc('admin_customer_records'));
     }
     if (rpcError) { setError(rpcError.message); return; }
     setError(null);
     setCustomers(((data || []) as CustomerRecord[]).filter((c) => c.fullName || c.email || c.phone));
-  }, []);
+  }, [region]);
 
   useEffect(() => { (async () => { setLoading(true); await load(); setLoading(false); })(); }, [load]);
 
@@ -141,7 +143,7 @@ export default function CustomersScreen({ navigation }: Props) {
               // Only a customer that exists as a record can be deleted. On the
               // fallback path there is no row behind the name — it is
               // reconstructed from bookings — so there is nothing to delete.
-              if (!item.customerId) return;
+              if (region || !item.customerId) return;
               confirmDelete({ table: 'customers', ids: [item.customerId], noun: 'customer', onDone: load });
             }}
           >

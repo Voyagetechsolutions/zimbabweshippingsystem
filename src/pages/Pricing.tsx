@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Check, Banknote, Package, ArrowRight, Phone, Truck, Shield } from 'lucide-react';
 import { photos } from '@/data/sitePhotos';
 import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
+import { cataloguePriceTiers, quantityTierLabel } from '@/utils/cataloguePricing';
 
 const Pricing = () => {
   const {config:business}=useBusinessConfiguration();
@@ -24,13 +25,13 @@ const Pricing = () => {
 
         {/* Open Graph */}
         <meta property="og:title" content="Pricing | Zimbabwe Shipping" />
-        <meta property="og:description" content="Transparent pricing for UK & Ireland to Zimbabwe shipping. Simple flat-rate pricing." />
+        <meta property="og:description" content="Transparent pricing for UK & Ireland to Zimbabwe shipping. Quantity-based UK drum rates and clear Ireland prices." />
         <meta property="og:type" content="website" />
 
         {/* Twitter Card */}
         <meta name="twitter:card" content="summary" />
         <meta name="twitter:title" content="Pricing | Zimbabwe Shipping" />
-        <meta name="twitter:description" content="Transparent pricing for UK & Ireland to Zimbabwe shipping. Simple flat-rate pricing." />
+        <meta name="twitter:description" content="Transparent pricing for UK & Ireland to Zimbabwe shipping. Quantity-based UK drum rates and clear Ireland prices." />
       </Helmet>
 
       <Navbar />
@@ -54,7 +55,7 @@ const Pricing = () => {
               Simple, honest pricing
             </h1>
             <p className="mx-auto mt-5 max-w-2xl text-xl text-gray-300">
-              Flat-rate drums with free collection and tracking. Standard prices are shown
+              Clear drum rates with free collection and tracking. Standard prices are shown
               clearly, and known additional charges are confirmed before booking.
             </p>
           </div>
@@ -86,13 +87,13 @@ const Pricing = () => {
                     <p className="text-sm text-gray-600 mb-6">Per drum, including free collection across England</p>
 
                     <div className="space-y-4 mb-8">
-                      <div className="flex justify-between items-center p-4 bg-white rounded-xl shadow-sm">
+                      {cataloguePriceTiers(drum,'United Kingdom').map(tier=><div key={tier.minQuantity} className="flex justify-between items-center p-4 bg-white rounded-xl shadow-sm">
                         <div>
-                          <span className="font-semibold text-lg">1+ drums</span>
+                          <span className="font-semibold text-lg">{quantityTierLabel(tier)}</span>
                           <span className="ml-2 text-xs text-zim-green font-medium">PER DRUM</span>
                         </div>
-                        <span className="text-3xl font-bold text-zim-green">£{ukDrum}</span>
-                      </div>
+                        <span className="text-3xl font-bold text-zim-green">£{tier.unitPrice}</span>
+                      </div>)}
                     </div>
 
                     <Link to="/book">

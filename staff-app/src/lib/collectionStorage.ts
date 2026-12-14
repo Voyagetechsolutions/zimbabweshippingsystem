@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from './collectionKeyValue';
 import { encryptCollection, decryptCollection } from './collectionCipher';
 const writes = new Map<string,Promise<void>>();
 export async function readCollectionJSON<T=any>(user:string,key:string,raw?:string|null):Promise<T|null> {

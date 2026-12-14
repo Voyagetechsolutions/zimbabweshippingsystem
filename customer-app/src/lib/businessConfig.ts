@@ -1,5 +1,6 @@
 import { irelandPostcodeCoverage } from '../../../src/utils/postcodeRoute';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { supabase } from './supabase';
 import type { CatalogueItem } from './catalogue';
 import { configurePostcodeCoverage } from './postcode';
@@ -50,14 +51,14 @@ function mapPayload(payload: any): BusinessConfig {
 
 export async function loadBusinessConfig(force = false): Promise<BusinessConfig> {
   if (cache && !force) return cache;
-  if (inflight && !force) return inflight;
+  if (inflight) return inflight;
   inflight = (async () => {
     const { data, error } = await supabase.rpc('get_app_configuration');
     if (error) throw error;
     const mapped = mapPayload(data);
     if (!mapped.catalogue.length) throw new Error('The shipping catalogue is not available.');
-    cache = mapped;
-    return mapped;
+    if(!cache || JSON.stringify(cache)!==JSON.stringify(mapped))cache=mapped;
+    return cache;
   })();
   try { return await inflight; } finally { inflight = null; }
 }
@@ -65,15 +66,20 @@ export async function loadBusinessConfig(force = false): Promise<BusinessConfig>
 export function getCachedBusinessConfig(): BusinessConfig { return cache || EMPTY_BUSINESS_CONFIG; }
 
 export function useBusinessConfig() {
-  const [config, setConfig] = useState<BusinessConfig>(cache || EMPTY_BUSINESS_CONFIG);
-  const [loading, setLoading] = useState(!cache);
-  const [error, setError] = useState<string | null>(null);
-  const reload = async () => {
-    setLoading(true); setError(null);
-    try { setConfig(await loadBusinessConfig(true)); }
-    catch (e: any) { setError(e?.message || 'Could not load current shipping settings.'); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { if (!cache) void reload(); }, []);
-  return { config, loading, error, reload };
+  const [config,setConfig]=useState<BusinessConfig>(cache||EMPTY_BUSINESS_CONFIG);
+  const [loading,setLoading]=useState(!cache);
+  const [error,setError]=useState<string|null>(null);
+  const reload=useCallback(async()=>{
+    try{setConfig(await loadBusinessConfig(true));setError(null);}
+    catch(e:any){setError(e?.message||'Could not load current shipping settings.');}
+    finally{setLoading(false);}
+  },[]);
+  useEffect(()=>{
+    let active=true;
+    const refresh=async()=>{try{const next=await loadBusinessConfig(true);if(active){setConfig(next);setError(null);}}catch(e:any){if(active)setError(e?.message||'Could not load current shipping settings.');}finally{if(active)setLoading(false);}};
+    void refresh();const subscription=AppState.addEventListener('change',state=>{if(state==='active')void refresh();});
+    const timer=setInterval(()=>{if(AppState.currentState==='active')void refresh();},60000);
+    return()=>{active=false;subscription.remove();clearInterval(timer);};
+  },[]);
+  return {config,loading,error,reload};
 }

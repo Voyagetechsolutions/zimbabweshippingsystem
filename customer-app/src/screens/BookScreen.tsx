@@ -1,3 +1,6 @@
+import { collectionSelectionChanged, useBookingCollections, validPickupPostcode } from '../../../src/utils/bookingCollections';
+import CollectionChoice from '../components/CollectionChoice';
+import { shippingDrumQuantity } from '../../../src/utils/cataloguePricing';
 import { hasPickupAddress } from '../../../src/utils/bookingEntry';
 import SavedShipmentDetails from '../components/SavedShipmentDetails';
 import { reusableShipment } from '../../../src/utils/shipmentTemplates';
@@ -14,15 +17,14 @@ import { useAuth } from '../context/AuthContext';
 import { colors, spacing, radius } from '../theme';
 import { Card, Button, Field, SectionTitle, FlagStripe } from '../components/ui';
 import { Country, currencyFor, priceFor } from '../lib/catalogue';
-import { useBusinessConfig } from '../lib/businessConfig';
+import { loadBusinessConfig, useBusinessConfig } from '../lib/businessConfig';
 import { BookingDraft, EMPTY_DRAFT, QuoteCarry, SessionExpiredError, createBooking, draftLines } from '../lib/booking';
 import { CustomerAddress, listAddresses, addressSummary, pickupSummary } from '../lib/addresses';
-import { parseCollectionDate, longDate, money, ordinalDate, isoDay } from '../lib/format';
+import { money, ordinalDate } from '../lib/format';
 import {
-  scheduleMatchesPostcode, autocompletePostcode, searchAddresses, lookupUkPostcode,
+  autocompletePostcode, searchAddresses, lookupUkPostcode,
   coverageForUkPostcode, prettyPostcode, type Coverage,
 } from '../lib/postcode';
-import { pickNextCollection } from '../lib/collectionSchedule';
 import { SuggestField } from '../components/SuggestField';
 import { KeyboardAwareScroll, useKeyboardInset } from '../components/KeyboardAwareScroll';
 import { useAppTheme, useThemedStyles } from '../context/ThemeContext';
@@ -30,9 +32,9 @@ import { useAppTheme, useThemedStyles } from '../context/ThemeContext';
 const STEPS = ['Collection', 'Sender', 'Delivery', 'Shipment', 'Payment terms', 'Payment', 'Review'] as const;
 const DRAFT_KEY = 'zim-booking-draft-v2';
 
-type ScheduleRow = { id: string; route: string; pickup_date: string; country?: string | null; areas?: any };
-/** One collection a route runs. Many per route — see route_collection_dates. */
-type RouteDateRow = { id: string; schedule_id: string; pickup_on: string; collection_period_id: string };
+const loadBookingCollections = (country: string, postcode: string, city: string) =>
+  supabase.rpc('booking_collection_options', { p_country: country, p_postcode: postcode, p_city: city });
+
 type DepotRow = { id: string; name: string; city: string; address_line1: string; opening_hours: string | null };
 
 export default function BookScreen() {
@@ -48,10 +50,6 @@ export default function BookScreen() {
   const [addressesLoaded, setAddressesLoaded] = useState(false);
   const keyboardInset = useKeyboardInset();
   const [draft, setDraft] = useState<BookingDraft>(EMPTY_DRAFT);
-  const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
-  const [routeDates, setRouteDates] = useState<RouteDateRow[]>([]);
-  // Null until the customer picks; the soonest date stands in until then.
-  const [chosenDateId, setChosenDateId] = useState<string | null>(null);
   const [addresses, setAddresses] = useState<CustomerAddress[]>([]);
   const [pickupAddresses, setPickupAddresses] = useState<CustomerAddress[]>([]);
   const [pickupAddressId, setPickupAddressId] = useState<string | null>(null);
@@ -146,29 +144,6 @@ export default function BookScreen() {
   useEffect(()=>{const sub=AppState.addEventListener('change',state=>{if(state!=='active')persistDraft();});return()=>{persistDraft();sub.remove();};},[persistDraft]);
   useEffect(()=>{Keyboard.dismiss();persistDraft();},[step,persistDraft]);
 
-  const [collectionDataError,setCollectionDataError]=useState<string|null>(null);
-  const [collectionDataLoading,setCollectionDataLoading]=useState(true);
-  const collectionLoad=useRef(0);
-  const loadCollectionData=useCallback(async()=>{
-    const seq=++collectionLoad.current;setCollectionDataLoading(true);setCollectionDataError(null);
-    try{
-      const [routes,dates]=await Promise.all([
-        supabase.from('collection_schedules').select('id, route, pickup_date, country, areas').limit(200),
-        supabase.from('route_collection_dates').select('id, schedule_id, pickup_on, collection_period_id').eq('published',true).is('deleted_at',null).gte('pickup_on',isoDay(new Date())).order('pickup_on',{ascending:true}).limit(400)
-      ]);
-      if(routes.error)throw routes.error;if(dates.error)throw dates.error;
-      if(seq===collectionLoad.current){setSchedules((routes.data as ScheduleRow[])||[]);setRouteDates((dates.data as RouteDateRow[])||[]);}
-    }catch{if(seq===collectionLoad.current)setCollectionDataError('Collection routes and dates could not load. Check your connection and try again.');}
-    finally{if(seq===collectionLoad.current)setCollectionDataLoading(false);}
-  },[]);
-  useFocusEffect(useCallback(()=>{void loadCollectionData();return()=>{collectionLoad.current+=1;};},[loadCollectionData]));
-  useEffect(()=>{
-    const channel=supabase.channel('booking-collection-dates')
-      .on('postgres_changes',{event:'*',schema:'public',table:'route_collection_dates'},()=>void loadCollectionData())
-      .on('postgres_changes',{event:'*',schema:'public',table:'collection_schedules'},()=>void loadCollectionData()).subscribe();
-    return()=>{void supabase.removeChannel(channel);};
-  },[loadCollectionData]);
-
   // Zimbabwe collection points for self-collection. Absent until the depot
   // migration is applied, which the UI copes with.
   useEffect(() => {
@@ -207,112 +182,14 @@ export default function BookScreen() {
   //
   // Ireland uses the collection city; UK uses its postcode.
   // Empty location fields must not claim a route.
-  const hasLocation = draft.country === 'Ireland' ? draft.collectionCity.trim().length >= 2 : draft.collectionPostcode.replace(/\s/g, '').length >= 3;
-
-  const myRoutes = useMemo(() => {
-    if (!hasLocation) return [];
-    const wantIreland = draft.country === 'Ireland';
-    return schedules
-      .filter((s) => {
-        return (collectionCountry(s.country) === 'Ireland') === wantIreland;
-      })
-      .filter((s) => scheduleMatchesPostcode(s.areas, draft.collectionPostcode, draft.collectionCity, draft.country, s.route))
-      .map((s) => ({ ...s, parsed: parseCollectionDate(s.pickup_date) }));
-  }, [hasLocation, schedules, draft.country, draft.collectionPostcode, draft.collectionCity, business.routeCoverage]);
-
-  /**
-   * Every collection a covering route still has open, soonest first.
-   *
-   * One entry per *collection*, not per route: a route runs once a
-   * consignment, and two or three consignments are normally open at a time.
-   * `id` stays the schedule id because that is what the booking records as its
-   * route; `dateId` identifies which of that route's collections was chosen.
-   *
-   * `pickup_date` is rebuilt as the ordinal spelling rather than passed
-   * through as an ISO day, because it is written to
-   * `metadata.collection.date` and the server parses it back to decide which
-   * consignment the shipment belongs to.
-   */
-  const upcoming = useMemo(() => {
-    const byRoute = new Map(myRoutes.map((r) => [r.id, r]));
-    return routeDates
-      .filter((d) => byRoute.has(d.schedule_id))
-      .map((d) => {
-        const [y, m, day] = d.pickup_on.split('-').map(Number);
-        const parsed = new Date(y, m - 1, day);
-        return {
-          id: d.schedule_id,
-          dateId: d.id,
-          periodId: d.collection_period_id,
-          route: byRoute.get(d.schedule_id)!.route,
-          pickup_date: ordinalDate(parsed),
-          parsed,
-        };
-      })
-      .sort((a, b) => a.parsed.getTime() - b.parsed.getTime())
-      ;
-  }, [myRoutes, routeDates]);
-
-  /**
-   * The collection the booking will be made against.
-   *
-   * The collection city (Ireland) or postcode (UK) decides the route:
-   * more than one of its collections is usually open, so the customer picks.
-   * The soonest stands in until they do, which is the answer this screen gave
-   * when there was only ever one.
-   */
-  const resolvedCollection = useMemo(
-    () => upcoming.find((u) => u.dateId === chosenDateId) ?? upcoming[0] ?? null,
-    [upcoming, chosenDateId],
-  );
-
-  /**
-   * Routes that cover this customer but whose published date has already gone.
-   *
-   * Offering one would book a collection into the past, so they stay
-   * unselectable — but hiding them altogether is what made a customer in an
-   * area awaiting a new date see no route at all and assume we do not come to
-   * them. Naming the route and saying a new date is due is the honest version.
-   */
-  const awaitingNewDate = useMemo(() => {
-    const scheduled = new Set(upcoming.map((u) => u.id));
-    return myRoutes
-      .filter((s) => !scheduled.has(s.id))
-      .sort((a, b) => a.route.localeCompare(b.route));
-  }, [myRoutes, upcoming]);
-
-  /**
-   * The date to put in front of the customer when their own route has none.
-   *
-   * Same answer the website's hero gives: the soonest published date for the
-   * country they are collecting from. It is shown as the date we are working
-   * towards rather than written into the booking — the office still confirms
-   * which route picks them up — but a real date is always on screen.
-   */
-  const nextPublished = useMemo(() => {
-    const wantIreland = draft.country === 'Ireland';
-    const forCountry = schedules.filter((s) => {
-      return (collectionCountry(s.country) === 'Ireland') === wantIreland;
-    });
-    return pickNextCollection(forCountry, {
-      postcode: draft.collectionPostcode,
-      city: draft.collectionCity,
-      country: draft.country,
-    });
-  }, [schedules, draft.country, draft.collectionPostcode, draft.collectionCity]);
-
-  /** What the collection cards actually render — the matched route, else the published next date. */
-  const shownCollection = useMemo(() => (resolvedCollection
-    ? {
-      route: resolvedCollection.route,
-      label: resolvedCollection.parsed ? longDate(resolvedCollection.parsed) : resolvedCollection.pickup_date,
-      confirmed: true,
-    }
-    : nextPublished
-      ? { route: nextPublished.route, label: longDate(nextPublished.date), confirmed: false }
-      : null), [resolvedCollection, nextPublished]);
+  const collection = useBookingCollections(loadBookingCollections, draft.country, draft.collectionPostcode, draft.collectionCity);
+  const shownCollection = collection.route && collection.date ? {
+    route: collection.route.name,
+    label: collection.date.label,
+  } : null;
 
   const { lines, estimate, hasCustom, symbol } = draftLines(draft, business, deliveryMethod);
+  useEffect(()=>setPaymentConfirmed(false),[estimate,business.payments]);
   const set = (patch: Partial<BookingDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
   const isIrelandPickup = draft.country === 'Ireland';
@@ -350,24 +227,6 @@ export default function BookScreen() {
 
   // Keep the draft in step with whatever the postcode resolved to. Guarded on
   // the values themselves so it settles immediately instead of re-running.
-  useEffect(() => {
-    // Nothing is resolvable until the schedules arrive, and clearing a restored
-    // draft's date in that window would blank the review for a beat.
-    if (!schedules.length) return;
-    const id = resolvedCollection?.id ?? null;
-    const route = resolvedCollection?.route ?? null;
-    const date = resolvedCollection?.pickup_date ?? null;
-    setDraft((d) => (d.scheduleId === id && d.route === route && d.collectionDate === date
-      ? d
-      : { ...d, scheduleId: id, route, collectionDate: date }));
-  }, [resolvedCollection, schedules.length]);
-
-  // Moving to an address a different route covers must not keep a date that
-  // route does not run — it would book a van that never comes here.
-  useEffect(() => {
-    if (chosenDateId && !upcoming.some((u) => u.dateId === chosenDateId)) setChosenDateId(null);
-  }, [upcoming, chosenDateId]);
-
   // Door delivery needs somewhere to drive to. Self-collection only needs to
   // know who is collecting and from where — there is no street address.
   const hasDelivery = deliveryMethod === 'self_collection'
@@ -380,10 +239,10 @@ export default function BookScreen() {
       case 0:
         // A postcode we don't run a route to stops the booking here rather than
         // six steps later.
-        if (coverage.status === 'not_covered' || collectionDataLoading || collectionDataError) return false;
+        if (coverage.status === 'not_covered' || collection.loading || collection.failed) return false;
         return draft.collectionAddress.trim().length > 3
           && draft.collectionCity.trim().length > 1
-          && (isIrelandPickup || draft.collectionPostcode.replace(/\s/g, '').length >= 3);
+          && validPickupPostcode(draft.collectionPostcode, draft.country);
       case 1: return Boolean(draft.sender.firstName.trim() && draft.sender.lastName.trim() && draft.sender.phone.trim());
       case 2: return hasDelivery;
       case 3: return lines.some((line) =>
@@ -394,10 +253,21 @@ export default function BookScreen() {
   };
 
   const submit = async () => {
-    if (!paymentConfirmed) return;
+    if (!paymentConfirmed || submitting) return;
+    if (!validPickupPostcode(draft.collectionPostcode, draft.country) || collection.loading || collection.failed) {
+      setStep(0);
+      return;
+    }
     setSubmitting(true);
     try {
-      const created = await createBooking(draft, business, deliveryMethod);
+      const latest=await loadBusinessConfig(true);
+      if(JSON.stringify(draftLines(draft,latest,deliveryMethod).lines)!==JSON.stringify(lines)){await reloadConfig();setPaymentConfirmed(false);Alert.alert('Shipping prices updated','Review the refreshed total and confirm payment details again.');return;}
+      const created = await createBooking({
+        ...draft,
+        scheduleId: collection.date ? collection.route?.id ?? null : null,
+        route: collection.date ? collection.route?.name ?? null : null,
+        collectionDate: collection.date?.date ?? null,
+      }, business, deliveryMethod);
 
       // Record which delivery option was chosen. Pricing is already correct —
       // self-collection selects no paid addresses — so this only annotates the
@@ -430,6 +300,10 @@ export default function BookScreen() {
           'Your session has expired. Sign in and your booking details will be waiting for you.',
           [{ text: 'Not now', style: 'cancel' }, { text: 'Sign in', onPress: () => navigation.navigate('Auth') }],
         );
+      } else if (collectionSelectionChanged(e?.message ?? '')) {
+        collection.reload();
+        setStep(0);
+        Alert.alert('Collection availability changed', 'Review the collection route and date, then submit again.');
       } else {
         Alert.alert('Booking failed', e?.message || 'Please try again, or ask Zimmy to book for you.');
       }
@@ -470,7 +344,7 @@ export default function BookScreen() {
     <SafeAreaView style={[styles.safe,{backgroundColor:palette.bg}]} edges={['top']}>
       <FlagStripe /><View style={styles.header}><Pressable accessibilityLabel="Back" onPress={()=>navigation.goBack()} hitSlop={12}><Ionicons name="arrow-back" size={22} color={palette.text}/></Pressable></View>
       <View style={[styles.body,{flex:1,justifyContent:'center'}]}><Text style={[styles.headerTitle,{color:palette.text,marginBottom:12}]}>Where are we collecting from?</Text><Text style={[styles.hint,{color:palette.textMuted}]}>Choose your collection country to start your shipment to Zimbabwe.</Text>
-        {(['United Kingdom','Ireland'] as Country[]).map(country=><Pressable key={country} accessibilityRole="button" accessibilityLabel={`Start booking from ${country}`} style={[styles.toggle,{backgroundColor:palette.surface,marginBottom:12,flex:0}]} onPress={()=>{setDraft(d=>({...d,country,scheduleId:null,route:null,collectionDate:null}));setChosenDateId(null);setCountryChosen(true);}}><Text style={[styles.toggleText,{color:palette.green}]}>{country}</Text><Text style={{color:palette.textMuted}}>{country==='Ireland'?'Prices in euros (€) · Routes by city':'Prices in pounds (£) · Routes by postcode'}</Text></Pressable>)}
+        {(['United Kingdom','Ireland'] as Country[]).map(country=><Pressable key={country} accessibilityRole="button" accessibilityLabel={`Start booking from ${country}`} style={[styles.toggle,{backgroundColor:palette.surface,marginBottom:12,flex:0}]} onPress={()=>{setDraft(d=>({...d,country,scheduleId:null,route:null,collectionDate:null}));setCountryChosen(true);}}><Text style={[styles.toggleText,{color:palette.green}]}>{country}</Text><Text style={{color:palette.textMuted}}>{country==='Ireland'?'Prices in euros (€) · Routes by city':'Prices in pounds (£) · Routes by postcode'}</Text></Pressable>)}
       </View>
     </SafeAreaView>
   );
@@ -530,7 +404,7 @@ export default function BookScreen() {
                   return (
                     <Pressable key={c} disabled={locked}
                       accessibilityRole="button" accessibilityState={{ selected: draft.country === c, disabled: locked }}
-                      onPress={() => { setDraft(d=>d.country===c?d:{...d,country:c,collectionAddress:'',collectionCity:'',collectionPostcode:'',scheduleId:null,route:null,collectionDate:null}); setChosenDateId(null); }}
+                      onPress={() => { setDraft(d=>d.country===c?d:{...d,country:c,collectionAddress:'',collectionCity:'',collectionPostcode:'',scheduleId:null,route:null,collectionDate:null});  }}
                       style={[styles.toggle, { backgroundColor: palette.surface }, draft.country === c && styles.toggleOn, locked && { opacity: 0.4 }]}>
                       <Text style={[styles.toggleText, { color: palette.green }, draft.country === c && { color: colors.white }]}>{c}</Text>
                     </Pressable>
@@ -541,7 +415,7 @@ export default function BookScreen() {
               <SavedShipmentDetails details={reusableShipment({...draft,recipient:draft.deliveryAddressIds.length?(()=>{const a=addresses.find(row=>row.id===draft.deliveryAddressIds[0]);return a?{name:a.recipient_name,phone:a.recipient_phone,address:addressSummary(a),city:a.city}:draft.recipient;})():draft.recipient},deliveryMethod,depotId)} onSelect={(saved) => {
                 setDraft({...EMPTY_DRAFT,...saved, scheduleId:null,route:null,collectionDate:null,quote:null,deliveryAddressIds:(saved.deliveryAddressIds||[]).filter((id:string)=>addresses.some(a=>a.id===id)),
                   paymentMethod:/cash/i.test(saved.paymentMethod)?'Cash on Collection':'Bank Transfer'});
-                setDeliveryMethod(saved.deliveryMethod || 'door');setDepotId(saved.depotId || null);setChosenDateId(null);setAgreed(false);setPaymentConfirmed(false);
+                setDeliveryMethod(saved.deliveryMethod || 'door');setDepotId(saved.depotId || null);setAgreed(false);setPaymentConfirmed(false);
               }} />
               <SuggestField
                 label="Collection address"
@@ -585,7 +459,7 @@ export default function BookScreen() {
 
               {isIrelandPickup ? (
                 <Field
-                  label="Eircode (optional)"
+                  label="Eircode / postcode (required)"
                   value={draft.collectionPostcode}
                   onChangeText={(v) => set({ collectionPostcode: v })}
                   autoCapitalize="none"
@@ -593,7 +467,7 @@ export default function BookScreen() {
               ) : (
                 <>
                   <SuggestField
-                    label="Postcode"
+                    label="Postcode (required)"
                     icon="mail-outline"
                     minChars={2}
                     debounceMs={350}
@@ -632,74 +506,9 @@ export default function BookScreen() {
                 </>
               )}
 
-              {collectionDataLoading && <Text style={{color:palette.textMuted}}>Loading collection routes and dates…</Text>}
-              {collectionDataError && <View><Text accessibilityRole="alert">{collectionDataError}</Text><Button title="Retry collection dates" onPress={()=>void loadCollectionData()}/></View>}
-              {!collectionDataLoading && !collectionDataError && hasLocation && myRoutes.length === 0 && <Text accessibilityRole="text" style={[styles.hint, { color: palette.textMuted }]}>Collection route needs confirmation. No route is mapped to this {draft.country === 'Ireland' ? 'city or town' : 'postal code'}; our team will confirm your collection.</Text>}
-              {/* The date follows the location, so it belongs after both the
-                  UK postcode or Irish collection city — the street remains for pickup.
-
-                  With more than one consignment open this is a choice rather
-                  than a notice: a customer in mid-September can take the
-                  September van or wait for October. A single option keeps the
-                  old card, which asks nothing of them. */}
-              {upcoming.length > 1 ? (
-                <>
-                  <Text style={[styles.pickerHeading, { color: palette.text }]}>
-                    Choose your collection date
-                  </Text>
-                  {upcoming.map((option) => {
-                    const selected = resolvedCollection?.dateId === option.dateId;
-                    return (
-                      <Pressable
-                        key={option.dateId}
-                        accessibilityRole="radio"
-                        accessibilityState={{ selected }}
-                        onPress={() => setChosenDateId(option.dateId)}
-                        style={[
-                          styles.dateOption,
-                          selected
-                            ? { backgroundColor: palette.greenSoft, borderColor: colors.green }
-                            : { backgroundColor: palette.surface, borderColor: palette.border },
-                        ]}
-                      >
-                        <Ionicons
-                          name={selected ? 'radio-button-on' : 'radio-button-off'}
-                          size={18}
-                          color={selected ? palette.greenDark : palette.textMuted}
-                        />
-                        <View style={styles.dateOptionBody}>
-                          <Text style={[styles.dateOptionDate, { color: selected ? palette.greenDark : palette.text }]}>
-                            {longDate(option.parsed)}
-                          </Text>
-                          <Text style={[styles.dateOptionRoute, { color: palette.textMuted }]}>
-                            {option.route}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </>
-              ) : shownCollection ? (
-                <View style={[
-                  styles.coverage,
-                  shownCollection.confirmed
-                    ? { backgroundColor: palette.greenSoft, borderColor: colors.green }
-                    : { backgroundColor: palette.yellowSoft, borderColor: colors.yellow },
-                ]}>
-                  <Ionicons
-                    name={shownCollection.confirmed ? 'calendar' : 'time-outline'}
-                    size={16}
-                    color={shownCollection.confirmed ? palette.greenDark : '#8a6d00'}
-                  />
-                  <Text style={[styles.coverageText, { color: shownCollection.confirmed ? palette.greenDark : '#8a6d00' }]}>
-                    {shownCollection.confirmed ? 'Your collection date: ' : 'Next collection: '}{shownCollection.label}
-                    {'\n'}{shownCollection.route}
-                    {shownCollection.confirmed
-                      ? ''
-                      : `\n${awaitingNewDate.length ? `${awaitingNewDate[0].route} covers you and its new date is due — book` : 'Book'} and we will confirm your own date.`}
-                  </Text>
-                </View>
-              ) : null}
+              {draft.collectionPostcode.trim() && !validPickupPostcode(draft.collectionPostcode, draft.country) &&
+                <Text style={[styles.hint, { color: palette.textMuted }]}>Enter a complete postcode or Eircode.</Text>}
+              <CollectionChoice selection={collection} palette={palette} />
             </>
           )}
 
@@ -881,7 +690,7 @@ export default function BookScreen() {
                 <>
                   <SectionTitle text="Drum shipping" />
                   {catalogue.filter((c) => bookableCatalogueItem(c, draft.country)).map((item) => {
-                    const price = priceFor(item, draft.country);
+                    const price = priceFor(item, draft.country, shippingDrumQuantity(draft.items));
                     return (
                       <View key={item.id} style={[styles.itemRow, { backgroundColor: palette.surface, borderColor: palette.border }]}>
                         <View style={{ flex: 1 }}>
@@ -930,7 +739,7 @@ export default function BookScreen() {
                     <View key={item.id} style={[styles.itemRow, { backgroundColor: palette.surface, borderColor: palette.border }]}>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.itemLabel, { color: palette.text }]}>{item.label}</Text>
-                        <Text style={[styles.itemPrice, { color: palette.textMuted }]}>{symbol}{priceFor(item, draft.country)}</Text>
+                        <Text style={[styles.itemPrice, { color: palette.textMuted }]}>{symbol}{priceFor(item, draft.country, shippingDrumQuantity(draft.items))}</Text>
                       </View>
                       <View style={styles.qtyRow}>
                         <Pressable style={styles.qtyBtn} onPress={() => bump(item.id, -1)}><Text style={styles.qtyBtnText}>−</Text></Pressable>
@@ -949,30 +758,8 @@ export default function BookScreen() {
           {step === 4 && (
             <>
               <SectionTitle text="Your collection date" />
-              {shownCollection ? (
-                <View style={[
-                  styles.dateCard,
-                  shownCollection.confirmed
-                    ? { backgroundColor: palette.greenSoft, borderColor: colors.green }
-                    : { backgroundColor: palette.surface, borderColor: colors.yellow },
-                ]}>
-                  <Ionicons
-                    name={shownCollection.confirmed ? 'calendar' : 'time-outline'}
-                    size={20}
-                    color={shownCollection.confirmed ? palette.greenDark : colors.yellow}
-                  />
-                  <View style={{ flex: 1, marginLeft: spacing.sm }}>
-                    <Text style={[styles.itemLabel, { color: palette.text }]}>{shownCollection.label}</Text>
-                    <Text style={[styles.itemPrice, { color: shownCollection.confirmed ? palette.greenDark : '#8a6d00' }]}>
-                      {shownCollection.route}
-                      {shownCollection.confirmed ? '' : ' — we will confirm your own date after booking'}
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-              <Text style={[styles.hint, { color: palette.textMuted }]}>
-                Your {draft.country === 'Ireland' ? 'city or town' : 'postcode'} sets your collection route, and the route sets the date — so there is nothing to choose
-                here. If the date needs to move, message us and we will sort it.
+              <Text style={[styles.hint, { color: palette.text }]}>
+                {shownCollection ? `${shownCollection.route} · ${shownCollection.label}` : 'Our team will confirm your collection date.'}
               </Text>
 
               <SectionTitle text="Payment terms" />
@@ -1026,7 +813,7 @@ export default function BookScreen() {
 
           {step === 6 && (
             <>
-              <SavedShipmentDetails details={reusableShipment({...draft,recipient:draft.deliveryAddressIds.length?(()=>{const a=addresses.find(row=>row.id===draft.deliveryAddressIds[0]);return a?{name:a.recipient_name,phone:a.recipient_phone,address:addressSummary(a),city:a.city}:draft.recipient;})():draft.recipient},deliveryMethod,depotId)} onSelect={saved=>{setDraft({...EMPTY_DRAFT,...saved,scheduleId:null,route:null,collectionDate:null,quote:null,deliveryAddressIds:(saved.deliveryAddressIds||[]).filter((id:string)=>addresses.some(a=>a.id===id)),paymentMethod:/cash/i.test(saved.paymentMethod)?'Cash on Collection':'Bank Transfer'});setDeliveryMethod(saved.deliveryMethod||'door');setDepotId(saved.depotId||null);setChosenDateId(null);setAgreed(false);setPaymentConfirmed(false);setStep(0);}}/>
+              <SavedShipmentDetails details={reusableShipment({...draft,recipient:draft.deliveryAddressIds.length?(()=>{const a=addresses.find(row=>row.id===draft.deliveryAddressIds[0]);return a?{name:a.recipient_name,phone:a.recipient_phone,address:addressSummary(a),city:a.city}:draft.recipient;})():draft.recipient},deliveryMethod,depotId)} onSelect={saved=>{setDraft({...EMPTY_DRAFT,...saved,scheduleId:null,route:null,collectionDate:null,quote:null,deliveryAddressIds:(saved.deliveryAddressIds||[]).filter((id:string)=>addresses.some(a=>a.id===id)),paymentMethod:/cash/i.test(saved.paymentMethod)?'Cash on Collection':'Bank Transfer'});setDeliveryMethod(saved.deliveryMethod||'door');setDepotId(saved.depotId||null);setAgreed(false);setPaymentConfirmed(false);setStep(0);}}/>
               <SectionTitle text="Review your booking" />
               <Card>
                 <Text style={[styles.reviewLine, { color: palette.text }]}><Text style={styles.reviewKey}>Collection: </Text>{draft.collectionAddress}, {draft.collectionCity} ({draft.country})</Text>
@@ -1044,7 +831,7 @@ export default function BookScreen() {
                   <Text style={[styles.reviewLine, { color: palette.text }]}><Text style={styles.reviewKey}>Receiver: </Text>{draft.recipient.name} · {draft.recipient.city}</Text>
                 )}
                 <Text style={[styles.reviewLine, { color: palette.text }]}><Text style={styles.reviewKey}>Items: </Text>{lines.filter((line) => !line.label.startsWith('Zimbabwe door delivery') && !line.label.endsWith('purchased from us')).map((line) => `${line.qty} × ${line.label}`).join(', ')}</Text>
-                <Text style={[styles.reviewLine, { color: palette.text }]}><Text style={styles.reviewKey}>Date: </Text>{shownCollection ? `${shownCollection.route} — ${shownCollection.label}${shownCollection.confirmed ? '' : ' (we will confirm)'}` : 'We will confirm your date'}</Text>
+                <Text style={[styles.reviewLine, { color: palette.text }]}><Text style={styles.reviewKey}>Date: </Text>{shownCollection ? `${shownCollection.route} — ${shownCollection.label}` : 'We will confirm your date'}</Text>
                 <Text style={[styles.reviewLine, { color: palette.text }]}><Text style={styles.reviewKey}>Payment: </Text>{draft.paymentMethod}</Text>
                 {Boolean(draft.referredBy.trim()) && <Text style={styles.reviewLine}>✓ Referred by {draft.referredBy}</Text>}
               </Card>

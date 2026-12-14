@@ -114,6 +114,7 @@ function AppRoutes() {
       <Route path="/address-book" element={<AddressBook />} />
       <Route path="/confirm-booking" element={<ConfirmBooking />} />
       <Route path="/receipt" element={<Receipt />} />
+      <Route path="/receipt/:id" element={<Receipt />} />
       <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
       <Route path="/tasks" element={<RequireAuth><TaskManagement /></RequireAuth>} />
       <Route path="*" element={<NotFound />} />

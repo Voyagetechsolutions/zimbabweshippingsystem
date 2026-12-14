@@ -1,3 +1,4 @@
+import TransferCollection from './TransferCollection';
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -62,47 +63,7 @@ export default function MissedCollections({compact=false,onOpen}: {compact?:bool
             {r.failure_reason || "Not collected"}
           </p>
           {r.failure_note && <p>{r.failure_note}</p>}
-          {dates[r.stop_id] && rescheduleDateProblem(dates[r.stop_id],r.run_date) ? <p role="alert" className="text-red-700">{rescheduleDateProblem(dates[r.stop_id],r.run_date)}</p> : null}
-          <div className="flex gap-3">
-            <Input
-              type="date"
-              aria-label="New collection date"
-              min={localDay()}
-              value={dates[r.stop_id] || ""}
-              onChange={(e) =>
-                setDates({ ...dates, [r.stop_id]: e.target.value })
-              }
-            />
-            <Button
-              disabled={busy || !!rescheduleDateProblem(dates[r.stop_id],r.run_date)}
-              onClick={async () => {
-                if (rescheduleDateProblem(dates[r.stop_id],r.run_date)) return;
-                setBusy(true);
-                try {
-                const result = await db.rpc("admin_reschedule_collection", {
-                  p_stop_id: r.stop_id,
-                  p_date: dates[r.stop_id],
-                });
-                if (result.error)
-                  toast({
-                    title: "Could not reschedule",
-                    description: result.error.message,
-                    variant: "destructive",
-                  });
-                else {
-                  toast({
-                    title: "Collection rescheduled",
-                    description:
-                      "Add the customer to a collection run for the new date.",
-                  });
-                  await load();
-                }
-                } catch (e: any) { toast({title:"Could not reschedule", description:e.message,variant:"destructive"}); } finally { setBusy(false); }
-              }}
-            >
-              Reschedule
-            </Button>
-          </div>
+          <TransferCollection stopId={r.stop_id} onSaved={()=>void load()} />
         </div>
       ))}
     </section>

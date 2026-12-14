@@ -9,7 +9,7 @@ import * as Location from 'expo-location';
  * driver with a usable list of addresses. Every failure resolves to null.
  */
 
-export type Point = { latitude: number; longitude: number; accuracyM?: number | null };
+export type Point = { latitude: number; longitude: number; accuracyM?: number | null; speedMetersPerSecond?:number|null };
 
 export type LocationOutcome =
   | { point: Point; status: 'ok' }
@@ -34,6 +34,7 @@ export async function getDriverLocation(): Promise<LocationOutcome> {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
         accuracyM: position.coords.accuracy,
+        speedMetersPerSecond:position.coords.speed,
       },
       status: 'ok',
     };

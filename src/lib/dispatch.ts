@@ -289,8 +289,10 @@ export type BuilderData = {
 const PENDING = ['booking confirmed', 'confirmed', 'pending'];
 
 export async function loadBuilderData(input: { date: string; runType?: 'pickup' | 'delivery'; runId?: string | null; collectionRunId?: string | null }): Promise<BuilderData> {
+  let shipmentQuery = db.from('shipments').select(SHIPMENT_COLUMNS).is('deleted_at', null);
+  if (input.collectionRunId) shipmentQuery = shipmentQuery.eq('collection_run_id', input.collectionRunId);
   const [shipmentResult, scheduleResult, drivers, openResult, dayRuns, editRun] = await Promise.all([
-    db.from('shipments').select(SHIPMENT_COLUMNS).is('deleted_at', null).order('created_at', { ascending: false }).limit(1000),
+    shipmentQuery.order('created_at', { ascending: false }).limit(1000),
     db.from('collection_schedules').select('id,route,country,pickup_date').limit(300),
     loadDrivers(),
     db.from('driver_run_stops').select('id,run_id,shipment_id,status,time_window_start,time_window_end')
@@ -307,7 +309,6 @@ export async function loadBuilderData(input: { date: string; runType?: 'pickup' 
   // what decides whether something is still route material.
   const all = (shipmentResult.data as BoardShipment[]) || [];
   let shipments = all.filter(s => input.runType === 'delivery' ? readyForZimbabweDelivery(s) : String(s.collection_status || 'Awaiting Collection') !== 'Collected' && PENDING.includes(String(s.status || '').toLowerCase()));
-  if (input.collectionRunId) shipments = shipments.filter((s) => s.collection_run_id === input.collectionRunId);
 
   const openStops: OpenStop[] = ((openResult.data as any[]) || []).map((row) => ({
     stopId: row.id, runId: row.run_id, shipmentId: row.shipment_id, status: row.status,

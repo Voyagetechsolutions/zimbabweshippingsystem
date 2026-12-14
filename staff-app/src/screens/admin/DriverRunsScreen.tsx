@@ -1,6 +1,8 @@
+import { calendarWeek, useCollectionCalendar, type CalendarGroup } from '../../../../src/utils/collectionCalendar';
+import { assignRunDriver } from '../../lib/collectionRuns';
 import MissedCollections from '../../components/MissedCollections';
 import { readyForZimbabweDelivery, deliveryRecipient, deliveryCustomerName } from '../../../../src/utils/runPlanning';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
 // fewer, but visible on web and scrollable when Android would drop the rest.
@@ -11,8 +13,8 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { useAdminRegion } from '../../context/AdminRegionContext';
 import { colors, radius, spacing } from '../../theme';
-import { parseCollectionDate } from '../../lib/format';
 import { Shipment, customerRef, pickupAddress, senderName } from '../../lib/shipment';
 import { ScreenHeader, StatCard, Badge, BADGE, SectionLabel, Avatar, SkeletonList, ErrorState, EmptyState } from '../../components/adminui';
 import RunMap, { RunMapStop, RunMapPolyline } from '../../components/RunMap';
@@ -40,7 +42,6 @@ interface StopRow {
   stop_type: string; latitude: number | null; longitude: number | null; address: string | null;
 }
 interface Attendance { driver_id: string; clocked_in_at: string; clocked_out_at: string | null; }
-interface ScheduleRow { id: string; route: string; pickup_date: string; country?: string | null; }
 interface ClaimRow { id: string; shipment_id: string; driver_id: string | null; stop_id: string | null; status: string; claimed_at: string | null; issue_reason: string | null; }
 interface DriverLocationRow { driver_id: string; latitude: number; longitude: number; accuracy_m: number | null; recorded_at: string; status?: string | null; }
 interface PresenceRow { driver_id: string; status: string | null; current_latitude: number | null; current_longitude: number | null; location_accuracy_m: number | null; last_location_update: string | null; last_seen: string | null; }
@@ -75,9 +76,12 @@ function mergeDriverPositions(legacy: DriverLocationRow[], presence: PresenceRow
   return [...byDriver.values()];
 }
 
+const loadCalendar = (start: string, end: string) => supabase.rpc('collection_calendar', { p_start: start, p_end: end });
+
 interface RouteGroup {
   route: string; date: string; shipments: Shipment[]; run: RunRow | null;
   stopTotal: number; stopDone: number;
+  collection?: CalendarGroup;
 }
 
 const RUN_COLORS = ['#009B68', '#1d4ed8', '#ea580c', '#7c3aed', '#0891b2', '#a16207'];
@@ -115,13 +119,13 @@ function openDriverContact(kind: 'call' | 'whatsapp', phone: string | null | und
 
 export default function DriverRunsScreen({ navigation }: Props) {
   const { session, profile, dashboardRole } = useAuth();
+  const region = useAdminRegion();
   const [date, setDate] = useState(todayIso());
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [stops, setStops] = useState<StopRow[]>([]);
   const [runType, setRunType] = useState<'pickup' | 'delivery'>('pickup');
   const [shipments, setShipments] = useState<Shipment[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
   const [attendance, setAttendance] = useState<Attendance[]>([]);
   const [claims, setClaims] = useState<ClaimRow[]>([]);
   const [liveLocations, setLiveLocations] = useState<DriverLocationRow[]>([]);
@@ -134,15 +138,29 @@ export default function DriverRunsScreen({ navigation }: Props) {
   const [pickerFor, setPickerFor] = useState<RouteGroup | null>(null);
   const [pickerType, setPickerType] = useState<'pickup' | 'delivery'>('pickup');
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const calendar = useCollectionCalendar(loadCalendar, date, runType === 'pickup' && Boolean(session?.user.id),
+    `${session?.user.id ?? ''}:${region ?? 'company'}`);
+  const refreshCalendar = useRef(calendar.refresh);
+  refreshCalendar.current = calendar.refresh;
+  const loadRequest = useRef(0);
+
+  useEffect(() => {
+    if (runType !== 'pickup') return;
+    const groupsChannel = supabase.channel('runs-collection-groups')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'collection_runs' }, () => refreshCalendar.current()).subscribe();
+    const bookingsChannel = supabase.channel('runs-collection-bookings')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shipments' }, () => refreshCalendar.current()).subscribe();
+    return () => { void supabase.removeChannel(groupsChannel); void supabase.removeChannel(bookingsChannel); };
+  }, [runType]);
 
   const load = useCallback(async () => {
+    const request = ++loadRequest.current;
     setError(null);
     try {
-      const [driverResult, runResult, shipmentResult, scheduleResult, attendanceResult, claimResult, locationResult, presenceResult] = await Promise.all([
+      const [driverResult, runResult, shipmentResult, attendanceResult, claimResult, locationResult, presenceResult] = await Promise.all([
         supabase.from('profiles').select('id,full_name,email,phone_number,driver_type,role,is_admin,on_leave,staff_active,vehicle_label').or('role.eq.driver,role.eq.admin,role.eq.logistics,is_admin.eq.true').order('full_name'),
         supabase.from('driver_runs').select('id,driver_id,status,run_date,vehicle_label,route_name,run_type,scheduled_start,started_at').eq('run_date', date).order('created_at'),
         supabase.from('shipments').select('id,tracking_number,customer_reference,status,driver_status,collection_status,collection_schedule_id,created_at,updated_at,metadata').is('deleted_at', null).not('status', 'in', '(Delivered,Cancelled)').order('created_at', { ascending: false }).limit(400),
-        supabase.from('collection_schedules').select('id,route,pickup_date,country').limit(200),
         supabase.from('driver_attendance').select('driver_id,clocked_in_at,clocked_out_at').eq('work_date', date),
         supabase.from('route_collection_claims').select('id,shipment_id,driver_id,stop_id,status,claimed_at,issue_reason').eq('claim_date', date),
         supabase.from('driver_live_locations').select('driver_id,latitude,longitude,accuracy_m,recorded_at')
@@ -151,7 +169,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
           .select('driver_id,status,current_latitude,current_longitude,location_accuracy_m,last_location_update,last_seen')
           .neq('status', 'offline'),
       ]);
-      for (const result of [driverResult, runResult, shipmentResult, scheduleResult, attendanceResult]) {
+      for (const result of [driverResult, runResult, shipmentResult, attendanceResult]) {
         if ((result as any).error) throw (result as any).error;
       }
       const runRows = ((runResult.data || []) as RunRow[]).filter(r => (r.run_type === 'delivery' ? 'delivery' : 'pickup') === runType);
@@ -164,6 +182,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
         if (stopError) throw stopError;
         stopRows = (stopData || []) as StopRow[];
       }
+      if (request !== loadRequest.current) return;
       const loadedDrivers = [...((driverResult.data as Driver[]) || [])];
       if (dashboardRole === 'admin' && session?.user.id && !loadedDrivers.some((d) => d.id === session.user.id)) {
         loadedDrivers.unshift({ id: session.user.id, full_name: profile?.full_name || null, email: session.user.email || null, phone_number: null, driver_type: 'both', role: 'admin', is_admin: true });
@@ -172,7 +191,6 @@ export default function DriverRunsScreen({ navigation }: Props) {
       setRuns(runRows);
       setStops(stopRows);
       setShipments((shipmentResult.data as unknown as Shipment[]) || []);
-      setSchedules((scheduleResult.data as ScheduleRow[]) || []);
       setAttendance((attendanceResult.data as Attendance[]) || []);
       setClaims(claimResult.error ? [] : ((claimResult.data as ClaimRow[]) || []));
       setLiveLocations(mergeDriverPositions(
@@ -180,11 +198,17 @@ export default function DriverRunsScreen({ navigation }: Props) {
         presenceResult.error ? [] : ((presenceResult.data as PresenceRow[]) || []),
       ));
     } catch (e: any) {
-      setError(e?.message || 'Could not load driver runs.');
+      if (request === loadRequest.current) setError(e?.message || 'Could not load driver runs.');
     }
   }, [dashboardRole, date, runType, profile?.full_name, session?.user.email, session?.user.id]);
 
-  useFocusEffect(useCallback(() => { (async () => { setLoading(true); await load(); setLoading(false); })(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setLoading(true);
+    refreshCalendar.current();
+    void load().finally(() => { if (active) setLoading(false); });
+    return () => { active = false; loadRequest.current += 1; };
+  }, [load]));
 
   // Live board: refresh when drivers progress stops or dispatch changes runs.
   useEffect(() => {
@@ -203,67 +227,29 @@ export default function DriverRunsScreen({ navigation }: Props) {
     return () => { supabase.removeChannel(channel); supabase.removeChannel(presenceChannel); };
   }, [date, load]);
 
-  const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
-
-  const scheduleById = useMemo(() => new Map(schedules.map((s) => [s.id, s])), [schedules]);
+  const onRefresh = useCallback(async () => { setRefreshing(true); refreshCalendar.current(); await load(); setRefreshing(false); }, [load]);
 
   const groups = useMemo(() => {
+    if (runType === 'pickup') {
+      return calendar.groups.map((collection): RouteGroup => {
+        const run = runs.find((item) => item.id === collection.driverRunId) ?? null;
+        const runStops = stops.filter((item) => item.run_id === run?.id);
+        return {
+          route: collection.route, date: collection.date, shipments: [], run, collection,
+          stopTotal: runStops.length, stopDone: runStops.filter((item) => item.status === 'completed').length,
+        };
+      });
+    }
     const bucket = new Map<string, RouteGroup>();
-    // A route runs on the day its SCHEDULE says, not the day each booking
-    // happens to have stored. Most website bookings carry no collection date at
-    // all (or "To be confirmed"), so keying off the shipment dropped every one
-    // of them and the board read "No routes with bookings" while the drivers'
-    // Collections screen listed them. This mirrors driver_route_collections.
-    const routeKey = (name: unknown) =>
-      String(name || '').toUpperCase().replace(/\s+ROUTE$/, '').trim();
-
-    const routesToday = schedules.filter((s) => {
-      const parsed = parseCollectionDate(s.pickup_date);
-      if (!parsed) return false;
-      const iso = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-      return iso === date;
-    });
-    const todayByKey = new Map(routesToday.map((s) => [routeKey(s.route), s]));
-
     for (const shipment of shipments) {
-      if (runType === 'delivery') {
-        if (!readyForZimbabweDelivery(shipment)) continue;
-        const recipient = deliveryRecipient(shipment);
-        const route = String(shipment.metadata?.delivery?.route || recipient.city || 'Zimbabwe deliveries');
-        const assignedDate = shipment.metadata?.delivery?.date;
-        if (assignedDate && assignedDate !== date) continue;
-        const existing: RouteGroup = bucket.get(route) || {route,date,shipments:[],run:null,stopTotal:0,stopDone:0};
-        existing.shipments.push(shipment); bucket.set(route,existing); continue;
-      }
-      if (!['pending','confirmed','booking confirmed'].includes(String(shipment.status || '').toLowerCase())) continue;
-      const schedule = shipment.collection_schedule_id ? scheduleById.get(shipment.collection_schedule_id) : undefined;
-      const rawRoute = schedule?.route || (shipment.metadata as any)?.collection?.route;
-      if (!rawRoute || rawRoute === 'To be assigned') continue;
-
-      // Linked schedule wins; otherwise match the route name against the routes
-      // scheduled for this day, with and without the " ROUTE" suffix.
-      // A booking that names this day is authoritative even when its schedule
-      // row still carries an old pickup_date — schedule rows drift when a route
-      // is re-run, and dispatch must not lose sight of live collections because
-      // of it.
-      const bookedThisDay = (() => {
-        const raw = (shipment.metadata as any)?.collection?.date || (shipment.metadata as any)?.collectionDate;
-        const parsed = parseCollectionDate(raw);
-        if (!parsed) return false;
-        return new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000).toISOString().slice(0, 10) === date;
-      })();
-      const scheduledToday = schedule
-        ? routesToday.some((s) => s.id === schedule.id)
-        : todayByKey.has(routeKey(rawRoute));
-      if (!scheduledToday && !bookedThisDay) continue;
-
-      // Already-collected bookings are no longer work for this day.
-      if ((shipment as any).collection_status === 'Collected') continue;
-
-      const route = todayByKey.get(routeKey(rawRoute))?.route || rawRoute;
-      const existing: RouteGroup = bucket.get(route) || { route, date, shipments: [], run: null, stopTotal: 0, stopDone: 0 };
-      existing.shipments.push(shipment);
-      bucket.set(route, existing);
+      if (!readyForZimbabweDelivery(shipment)) continue;
+      const recipient = deliveryRecipient(shipment);
+      const route = String(shipment.metadata?.delivery?.route || recipient.city || 'Zimbabwe deliveries');
+      const assignedDate = shipment.metadata?.delivery?.date;
+      if (assignedDate && assignedDate !== date) continue;
+      const group = bucket.get(route) ?? { route, date, shipments: [], run: null, stopTotal: 0, stopDone: 0 };
+      group.shipments.push(shipment);
+      bucket.set(route, group);
     }
     for (const run of runs) {
       if (run.status === 'cancelled') continue;
@@ -276,7 +262,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
       bucket.set(route, existing);
     }
     return [...bucket.values()].sort((a, b) => a.route.localeCompare(b.route));
-  }, [date, runType, runs, scheduleById, schedules, shipments, stops]);
+  }, [calendar.groups, date, runType, runs, shipments, stops]);
 
   const activeRuns = runs.filter((r) => r.status === 'active');
   const completedRuns = runs.filter((r) => r.status === 'completed');
@@ -286,7 +272,6 @@ export default function DriverRunsScreen({ navigation }: Props) {
   const availableDrivers = drivers.filter((d) =>
     d.role === 'driver' && d.staff_active !== false && !d.on_leave
     && !runs.some((r) => r.driver_id === d.id && ['planned', 'active'].includes(r.status)));
-  const unassignedRoutes = groups.filter((g) => !g.run);
   const activeClaims = claims.filter((c) => ['claimed', 'en_route', 'arrived'].includes(c.status));
   const issueClaims = claims.filter((c) => c.status === 'failed');
 
@@ -356,12 +341,21 @@ export default function DriverRunsScreen({ navigation }: Props) {
     setBusyKey(`${group.route}`);
     setPickerFor(null);
     try {
+      if (group.collection) {
+        const result = await assignRunDriver(group.collection.id, driverId);
+        Alert.alert('Driver assigned', `${group.route} · ${result.stopsAdded ?? 0} stops added`);
+        refreshCalendar.current();
+        await load();
+        return;
+      }
       const { data, error: rpcError } = await supabase.rpc('assign_route_run', {
         p_route: group.route, p_run_date: group.date, p_driver_id: driverId, p_run_type: runType,
       });
       if (rpcError) throw rpcError;
       const result = data as any;
-      Alert.alert('Route assigned', `${group.route} → ${driverName(driverId)}: ${result?.added ?? 0} stop(s) added${result?.alreadyAssigned ? `, ${result.alreadyAssigned} already on a run` : ''}.`);
+      Alert.alert('Route assigned', region
+        ? `${group.route} → ${driverName(driverId)}`
+        : `${group.route} → ${driverName(driverId)}: ${result?.added ?? 0} stop(s) added${result?.alreadyAssigned ? `, ${result.alreadyAssigned} already on a run` : ''}.`);
       await load();
     } catch (e: any) {
       Alert.alert('Could not assign route', e?.message || 'Please try again.');
@@ -377,7 +371,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
     try {
       const { error: rpcError } = await supabase.rpc('reassign_run_driver', { p_run_id: group.run.id, p_driver_id: driverId });
       if (rpcError) throw rpcError;
-      if (group.run.run_type !== 'delivery') await supabase.rpc('assign_route_run', { p_route: group.route, p_run_date: group.date, p_driver_id: driverId, p_run_type: group.run.run_type });
+      if (!region && group.run.run_type !== 'delivery') await supabase.rpc('assign_route_run', { p_route: group.route, p_run_date: group.date, p_driver_id: driverId, p_run_type: group.run.run_type });
       Alert.alert('Route reassigned', `${group.route} is now with ${driverName(driverId)}.`);
       await load();
     } catch (e: any) {
@@ -394,7 +388,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
    * still has to be visible on the board. Anyone with a run, a live position
    * or a clock-in for the day counts as on duty regardless of their role.
    */
-  const onDutyToday = (driver: Driver) => String(driver.role || '').toLowerCase() === 'driver'
+  const onDutyToday = (driver: Driver) => (!region && String(driver.role || '').toLowerCase() === 'driver')
     || runs.some((run) => run.driver_id === driver.id)
     || liveLocations.some((row) => row.driver_id === driver.id)
     || attendance.some((row) => row.driver_id === driver.id);
@@ -432,18 +426,39 @@ export default function DriverRunsScreen({ navigation }: Props) {
           <Pressable style={[styles.announcementButton, (!announcement.trim() || sendingAnnouncement) && { opacity: .5 }]} disabled={!announcement.trim() || sendingAnnouncement} onPress={sendAnnouncement}><Ionicons name="send" size={17} color={colors.white} /></Pressable>
         </View>
 
-        {/* Date selector */}
         <View style={styles.dateRow}>
-          {[todayIso(), todayIso(1), todayIso(2)].map((d) => (
-            <Pressable key={d} style={[styles.dateChip, date === d && styles.dateChipActive]} onPress={() => setDate(d)}>
-              <Text style={[styles.dateChipText, date === d && styles.dateChipTextActive]}>{dayLabel(d)}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Previous week" style={styles.dateChip} onPress={() => setDate(calendarWeek(date, -1)[0].day)}>
+            <Ionicons name="chevron-back" size={15} color={colors.text} />
+          </Pressable>
+          <Pressable accessibilityRole="button" style={[styles.dateChip, styles.calendarChip]} onPress={() => setCalendarOpen(true)}>
+            <Ionicons name="calendar-outline" size={15} color={colors.text} />
+            <Text style={styles.dateChipText}>{new Date(date + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Next week" style={styles.dateChip} onPress={() => setDate(calendarWeek(date, 1)[0].day)}>
+            <Ionicons name="chevron-forward" size={15} color={colors.text} />
+          </Pressable>
+          <Pressable accessibilityRole="button" style={styles.dateChip} onPress={() => setDate(todayIso())}><Text style={styles.dateChipText}>Today</Text></Pressable>
+        </View>
+        <View style={styles.week}>
+          {calendar.days.map((item) => (
+            <Pressable key={item.day} accessibilityRole="button" accessibilityState={{ selected: date === item.day }}
+              accessibilityLabel={item.label + (runType === 'pickup' && !calendar.failed && !calendar.loading ? `, ${item.count} collections` : '')}
+              style={[styles.weekDay, date === item.day && styles.dateChipActive]} onPress={() => setDate(item.day)}>
+              <Text style={[styles.dateChipText, { textAlign: 'center' }, date === item.day && styles.dateChipTextActive]}>{item.label.replace(' ', '\n')}</Text>
+              {runType === 'pickup' && item.count > 0 && <Text style={[styles.dateChipText, date === item.day && styles.dateChipTextActive]}>{item.count}</Text>}
             </Pressable>
           ))}
-          <Pressable style={[styles.dateChip, styles.calendarChip, ![todayIso(), todayIso(1), todayIso(2)].includes(date) && styles.dateChipActive]} onPress={() => setCalendarOpen(true)}>
-            <Ionicons name="calendar-outline" size={15} color={![todayIso(), todayIso(1), todayIso(2)].includes(date) ? colors.white : colors.text} />
-            {![todayIso(), todayIso(1), todayIso(2)].includes(date) ? <Text style={[styles.dateChipText, styles.dateChipTextActive]}>{dayLabel(date)}</Text> : null}
-          </Pressable>
         </View>
+        {runType === 'pickup' && calendar.stale && (
+          <Pressable accessibilityRole="button" onPress={calendar.refresh}>
+            <Text accessibilityLiveRegion="polite" style={styles.runMeta}>Showing last loaded collections. Tap to retry.</Text>
+          </Pressable>
+        )}
+        {runType === 'pickup' && calendar.needsReview > 0 && (
+          <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CollectionGroups')}>
+            <Text style={styles.runMeta}>Needs collection review · {calendar.needsReview}</Text>
+          </Pressable>
+        )}
 
         {error ? <ErrorState message={error} onRetry={load} /> : null}
         {loading ? <SkeletonList rows={5} /> : (
@@ -513,20 +528,29 @@ export default function DriverRunsScreen({ navigation }: Props) {
 
             {/* Routes needing a driver */}
             <SectionLabel text="Routes for this day" />
-            {groups.length === 0 ? (
+            {runType === 'pickup' && calendar.failed ? <ErrorState message="Could not load the collection calendar." onRetry={calendar.refresh} />
+              : runType === 'pickup' && calendar.loading ? <SkeletonList rows={2} />
+              : groups.length === 0 ? (
               <EmptyState icon="calendar-clear-outline" title="No routes with bookings" text="Bookings matched to a collection route for this day will appear here." />
             ) : groups.map((group) => (
-              <View key={group.route} style={[styles.routeCard, group.run && { borderColor: '#bfdbfe' }]}>
-                <View style={{ flex: 1 }}>
+              <View key={group.collection?.id ?? group.route} style={[styles.routeCard, group.run && { borderColor: '#bfdbfe' }]}>
+                <Pressable accessibilityRole="button" disabled={group.collection?.status === 'review'} style={{ flex: 1 }}
+                  onPress={() => {
+                    if (group.collection?.driverRunId && (group.collection.status === 'active' || group.collection.status === 'completed')) {
+                      navigation.navigate('RunDetail', { runId: group.collection.driverRunId });
+                    }
+                    else if (group.collection) navigation.navigate('BuildRoute', { date, runId: group.collection.id, runRoute: group.route });
+                    else if (group.run) navigation.navigate('RunDetail', { runId: group.run.id });
+                  }}>
                   <Text style={styles.routeName}>{group.route}</Text>
                   <Text style={styles.runMeta}>
-                    {group.shipments.length} open booking{group.shipments.length === 1 ? '' : 's'}
-                    {group.run ? ` · assigned to ${driverName(group.run.driver_id)} (${driverAttendance(group.run.driver_id)})` : ' · needs a driver'}
+                    {group.collection ? `${group.collection.count} collections` : `${group.shipments.length} open bookings`}
+                    {group.collection?.status === 'review' ? ' · needs dispatch review' : group.collection?.driverName ? ` · ${group.collection.driverName}` : group.run ? ` · ${driverName(group.run.driver_id)}` : ' · needs a driver'}
                   </Text>
-                </View>
+                </Pressable>
                 <Pressable
                   style={[styles.assignButton, !group.run && { backgroundColor: colors.primary }, busyKey === group.route && { opacity: 0.5 }]}
-                  disabled={busyKey === group.route}
+                  disabled={busyKey === group.route || ['completed', 'active', 'review'].includes(group.collection?.status ?? '')}
                   onPress={() => { if (runType === 'delivery' && !group.run) { navigation.navigate('BuildRoute', {date,runType,routeName:group.route}); return; } setPickerType(runType); setPickerFor(group); }}>
                   <Text style={[styles.assignText, !group.run && { color: colors.white }]}>{group.run ? 'Reassign' : 'Assign'}</Text>
                   <Ionicons name="chevron-down" size={13} color={group.run ? colors.text : colors.white} />
@@ -537,7 +561,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
         )}
       </ScrollView>
 
-      <CalendarModal visible={calendarOpen} initial={date} onClose={() => setCalendarOpen(false)} onSelect={setDate} />
+      {calendarOpen && <CalendarModal visible={calendarOpen} initial={date} onClose={() => setCalendarOpen(false)} onSelect={setDate} />}
 
       {/* Driver dropdown */}
       <Modal visible={Boolean(pickerFor)} transparent animationType="fade" onRequestClose={() => setPickerFor(null)}>
@@ -558,7 +582,7 @@ export default function DriverRunsScreen({ navigation }: Props) {
                 .filter((d) => !d.driver_type || d.driver_type === 'both' || d.driver_type === pickerType)
                 .map((driver) => (
                   <Pressable key={driver.id} style={styles.driverRow}
-                    onPress={() => pickerFor && (pickerFor.run ? reassign(pickerFor, driver.id) : assign(pickerFor, driver.id, pickerType))}>
+                    onPress={() => pickerFor && (pickerFor.run && !pickerFor.collection ? reassign(pickerFor, driver.id) : assign(pickerFor, driver.id, pickerType))}>
                     <Avatar name={driver.full_name || driver.email} size={34} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.driverRowName}>{driver.full_name || driver.email || 'Driver'}</Text>
@@ -591,6 +615,8 @@ const styles = StyleSheet.create({
   dateChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   dateChipText: { fontSize: 12, fontWeight: '700', color: colors.text },
   dateChipTextActive: { color: colors.white },
+  week: { flexDirection: 'row', gap: 3 },
+  weekDay: { flex: 1, minHeight: 54, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm, backgroundColor: colors.surface },
   calendarChip: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   statRow: { flexDirection: 'row', gap: spacing.sm },
   driverStatusList:{gap:8},driverStatusRow:{flexDirection:'row',alignItems:'center',gap:spacing.md,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border},driverContactActions:{flexDirection:'row',gap:6},driverContactButton:{width:34,height:34,borderRadius:17,alignItems:'center',justifyContent:'center',backgroundColor:colors.primarySoft,borderWidth:1,borderColor:'#B7E4D4'},

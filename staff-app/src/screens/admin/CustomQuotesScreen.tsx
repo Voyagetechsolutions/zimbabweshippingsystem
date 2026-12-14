@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { supabase } from '../../lib/supabase';
+import { useAdminRegion } from '../../context/AdminRegionContext';
 import { confirmDelete } from '../../lib/records';
 import { colors, radius, spacing } from '../../theme';
 import { money, shortDate } from '../../lib/format';
@@ -55,6 +56,7 @@ function quoteBadge(q: Quote) {
 }
 
 export default function CustomQuotesScreen({ navigation, route }: Props) {
+  const region = useAdminRegion();
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -124,7 +126,7 @@ export default function CustomQuotesScreen({ navigation, route }: Props) {
     setResponding(quote);
     setAmount(quote.quoted_amount != null ? String(quote.quoted_amount) : '');
     setQuoteItems((quote.quote_items || []).map((item) => ({ description: item.description, amount: item.amount != null ? String(item.amount) : '' })));
-    setCurrency(quote.currency === 'EUR' ? 'EUR' : 'GBP');
+    setCurrency(region === 'Ireland' || (!region && quote.currency === 'EUR') ? 'EUR' : 'GBP');
     setValidDays('30');
     setNotes(quote.admin_notes || '');
   };
@@ -138,11 +140,18 @@ export default function CustomQuotesScreen({ navigation, route }: Props) {
     try {
       const validUntil = new Date();
       validUntil.setDate(validUntil.getDate() + Math.max(1, Number(validDays) || 30));
-      if (action === 'approve' && quoteItems.length > 0) {
-        const { error: itemError } = await supabase.from('custom_quotes').update({ quote_items: quoteItems.map((item, index) => ({ item: index + 1, description: item.description, amount: Number(item.amount) })) }).eq('id', responding.id);
+      const items = quoteItems.map((item, index) => ({ item: index + 1, description: item.description, amount: Number(item.amount) }));
+      const itemized = action === 'approve' && items.length > 0;
+      if (!region && itemized) {
+        const { error: itemError } = await supabase.from('custom_quotes').update({ quote_items: items }).eq('id', responding.id);
         if (itemError) throw itemError;
       }
-      const { error: rpcError } = await supabase.rpc('respond_custom_quote', {
+      const { error: rpcError } = region && itemized
+        ? await supabase.rpc('regional_respond_to_itemized_quote', {
+          p_quote_id: responding.id, p_items: items, p_valid_until: validUntil.toISOString().slice(0, 10),
+          p_notes: notes.trim() || null,
+        })
+        : await supabase.rpc('respond_custom_quote', {
         p_quote_id: responding.id,
         p_action: action,
         p_amount: action === 'approve' ? (quoteItems.length > 0 ? itemizedTotal : Number(amount)) : null,
@@ -206,7 +215,7 @@ export default function CustomQuotesScreen({ navigation, route }: Props) {
         <View style={styles.pageHead}>
           {navigation.canGoBack() ? <Pressable accessibilityRole="button" accessibilityLabel="Back" style={styles.backButton} onPress={() => navigation.goBack()}><Ionicons name="arrow-back" size={20} color={colors.text} /></Pressable> : null}
           <View style={{ flex: 1 }}><ScreenHeader title="Quotes" subtitle={`${quotes.length} quotes and requests`} /></View>
-          <Pressable accessibilityRole="button" style={styles.createButton} onPress={() => setCreating(true)}><Ionicons name="add" size={17} color={colors.white} /><Text style={styles.createText}>Create</Text></Pressable>
+          {!region && <Pressable accessibilityRole="button" style={styles.createButton} onPress={() => setCreating(true)}><Ionicons name="add" size={17} color={colors.white} /><Text style={styles.createText}>Create</Text></Pressable>}
         </View>
         <SearchBar value={query} onChange={setQuery} placeholder="Search name, phone, email or goods" />
         <View style={{ marginTop: spacing.sm }}>
@@ -320,7 +329,7 @@ export default function CustomQuotesScreen({ navigation, route }: Props) {
                           <Text style={styles.secondaryText}>View customer</Text>
                         </Pressable>
                       ) : null}
-                      {detail.status === 'approved' && !isExpired(detail) ? (
+                      {!region && detail.status === 'approved' && !isExpired(detail) ? (
                         <Pressable style={[styles.secondaryButton, { borderColor: colors.purple }]} onPress={() => markExpired(detail)}>
                           <Text style={[styles.secondaryText, { color: colors.purple }]}>Mark expired</Text>
                         </Pressable>
@@ -368,7 +377,7 @@ export default function CustomQuotesScreen({ navigation, route }: Props) {
               ) : <><Text style={styles.label}>Quoted price</Text><TextInput style={styles.input} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.textFaint} /></>}
               <Text style={styles.label}>Currency</Text>
               <View style={styles.chipRow}>
-                {(['GBP', 'EUR'] as const).map((c) => (
+                {(region ? [currency] : ['GBP', 'EUR'] as const).map((c) => (
                   <Pressable key={c} style={[styles.chip, currency === c && styles.chipActive]} onPress={() => setCurrency(c)}>
                     <Text style={[styles.chipText, currency === c && styles.chipTextActive]}>{c === 'GBP' ? '£ GBP' : '€ EUR'}</Text>
                   </Pressable>

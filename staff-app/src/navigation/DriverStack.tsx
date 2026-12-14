@@ -1,3 +1,4 @@
+import DriverSequenceScreen from '../screens/DriverSequenceScreen';
 import PendingCollectionsScreen from '../screens/PendingCollectionsScreen';
 import CompletedCollectionsScreen from '../screens/CompletedCollectionsScreen';
 import React from 'react';
@@ -19,6 +20,7 @@ export default function DriverStack() {
         headerTitleStyle: { fontWeight: '700' },
       }}
     >
+      <Stack.Screen name="RoutePlan" component={DriverSequenceScreen} options={{headerShown:false}} />
       <Stack.Screen name="TodayRun" component={DriverDashboardScreen} options={{ headerShown: false }} />
       <Stack.Screen name="StopDetails" component={DriverStopDetailsScreen as any} options={{ headerShown: false }} />
       <Stack.Screen name="ReportIssue" component={DriverReportIssueScreen as any} options={{ headerShown: false }} />

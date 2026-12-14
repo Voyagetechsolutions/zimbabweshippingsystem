@@ -1,3 +1,4 @@
+import {loadOrderedRun} from '../lib/driverRouteOrder';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
@@ -20,7 +21,8 @@ import { getDriverLocation, describeLocationStatus, type Point } from '../lib/dr
 import type { DriverRunStackParams, DriverStopKind } from '../navigation/types';
 import { COMPANY, COMPANY_WHATSAPP_URL } from '../config/company';
 import { BACKEND_PENDING_MESSAGE, enqueue, isMissingBackend, isNetworkError } from '../lib/offlineQueue';
-import { useDriverCountry } from '../context/DriverCountryContext';
+import { useDriverCountry, type DriverCountry } from '../context/DriverCountryContext';
+import { collectionCountry, collectionIsIrish } from '../lib/collectionCountry';
 import { getStaffBusinessConfig } from '../lib/businessConfig';
 
 // React Native bundles local images as numeric module references.
@@ -30,9 +32,70 @@ const deliveryVanImage = require('../../assets/driver/delivery-van.png');
 type RunProps = NativeStackScreenProps<DriverRunStackParams, 'MyRun'>;
 type StopStatus = 'planned' | 'en_route' | 'arrived' | 'completed' | 'failed';
 type Run = { id: string; status: string; route_name: string | null; run_date: string; vehicle_label: string | null; run_type: DriverStopKind };
-type Stop = { id: string; shipment_id: string; stop_order: number; stop_type: DriverStopKind; status: StopStatus; address: string | null; latitude: number | null; longitude: number | null; shipment: Shipment };
-function normalizedCollectionCountry(value:unknown){const text=String(value||'').toLowerCase();return text.includes('ireland')?'Ireland':'United Kingdom';}
-function shipmentCollectionCountry(shipment:Shipment){const metadata:any=shipment.metadata||{};return normalizedCollectionCountry(metadata?.sender?.country||metadata?.senderDetails?.country||metadata?.collection?.country||shipment.origin);}
+type Stop = { id: string; run_id: string; shipment_id: string; stop_order: number; stop_type: DriverStopKind; status: StopStatus; address: string | null; latitude: number | null; longitude: number | null; shipment: Shipment };
+function normalizedCollectionCountry(value: unknown) {
+  return collectionCountry(String(value ?? '')) === 'Ireland' ? 'Ireland' : 'United Kingdom';
+}
+
+function shipmentCollectionCountry(shipment: Shipment) {
+  const metadata = shipment.metadata || {};
+  const sender = metadata.sender || metadata.senderDetails || {};
+  return collectionIsIrish(
+    metadata.collection?.serviceRegion || sender.country || metadata.collection?.country || shipment.origin,
+    sender.postcode || sender.postalCode,
+  ) ? 'Ireland' : 'United Kingdom';
+}
+
+function useDriverRegionStops(driverId: string | undefined, country: DriverCountry | null) {
+  const date = todayIso();
+  const key = JSON.stringify([driverId, country, date]);
+  const [result, setResult] = useState<{ key: string; runs: Run[]; stops: Stop[] }>();
+  const [failedKey, setFailedKey] = useState<string>();
+  const request = useRef(0);
+  const load = useCallback(async () => {
+    if (!driverId || !country) return;
+    const revision = ++request.current;
+    try {
+      const delivery = country === 'Zimbabwe';
+      const runResult = await supabase.from('driver_runs')
+        .select('id,status,route_name,run_date,vehicle_label,run_type').eq('driver_id', driverId)
+        .eq('run_date', date).eq('run_type', delivery ? 'delivery' : 'pickup')
+        .in('status', ['planned', 'active', 'completed']).order('created_at', { ascending: false });
+      if (runResult.error) throw runResult.error;
+      const runs = (runResult.data ?? []) as Run[];
+      let stops: Stop[] = [];
+      if (runs.length) {
+        const stopResult = await supabase.from('driver_run_stops')
+          .select('id,run_id,shipment_id,stop_order,stop_type,status,address,latitude,longitude,shipment:shipments(*)')
+          .in('run_id', runs.map((run) => run.id)).order('stop_order');
+        if (stopResult.error) throw stopResult.error;
+        stops = ((stopResult.data ?? []) as unknown as Stop[]).filter((stop) => stop.shipment && (
+          delivery ? stop.stop_type === 'delivery'
+            : stop.stop_type === 'collection' && shipmentCollectionCountry(stop.shipment) === country));
+      }
+      if (revision !== request.current) return;
+      const visibleRunIds = new Set(stops.map((stop) => stop.run_id));
+      setResult({ key, runs: runs.filter((run) => visibleRunIds.has(run.id)), stops });
+      setFailedKey(undefined);
+    } catch {
+      if (revision === request.current) setFailedKey(key);
+    }
+  }, [country, date, driverId, key]);
+
+  useFocusEffect(useCallback(() => {
+    void load();
+    return () => { request.current += 1; };
+  }, [load]));
+
+  const current = result?.key === key ? result : undefined;
+  return {
+    runs: current?.runs ?? [],
+    stops: current?.stops ?? [],
+    loading: Boolean(driverId && country && !current && failedKey !== key),
+    error: failedKey === key ? current ? 'Showing last loaded stops. Refresh to try again.' : 'Could not load stops. Refresh to try again.' : null,
+    load,
+  };
+}
 
 function openDriverUrl(url: string, failureMessage: string) {
   if (Platform.OS === 'web') {
@@ -59,7 +122,11 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
   const { session } = useAuth();
   const {country}=useDriverCountry();
   const navigation = useNavigation<any>();
-  const [day, setDay] = useState<RouteDay | null>(null);
+  const [daySnapshot, setDaySnapshot] = useState<{ owner: string; day: RouteDay }>();
+  const owner = session?.user.id;
+  const day = daySnapshot?.owner === owner && daySnapshot?.day.date === todayIso() ? daySnapshot.day : null;
+  const routeRequest = useRef(0);
+  const [savedOrder,setSavedOrder]=useState<Record<string,number>>({});
   const [point, setPoint] = useState<Point | null>(null);
   const [note, setNote] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -68,10 +135,14 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
   const [claimError, setClaimError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!owner) { setLoading(false); return; }
+    const revision = ++routeRequest.current;
     setLoadError(null);
     try {
       const [routeDay, location] = await Promise.all([loadRouteDay(), getDriverLocation()]);
-      setDay(routeDay);
+      if (revision !== routeRequest.current) return;
+      setDaySnapshot({ owner, day: routeDay });
+      if(session?.user.id){const assigned=await supabase.rpc('driver_run_for_date',{p_date:routeDay.date});const id=assigned.data?.runId;if(id){try{const ordered=await loadOrderedRun(session.user.id,id);setSavedOrder(Object.fromEntries(ordered.stops.map(s=>[s.shipmentId,s.stopOrder])));}catch{setSavedOrder(Object.fromEntries((assigned.data?.stops||[]).map((s:any)=>[s.shipmentId,s.stopOrder])));}}else setSavedOrder({});}
       setPoint(location.point);
       setNote(describeLocationStatus(location.status));
       if (location.point) {
@@ -86,14 +157,16 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
     } catch (e: any) {
       // A failed load must never read as "no route today" — a driver would sit
       // still believing there was nothing to collect.
-      setDay(null);
-      setLoadError(e?.message || 'Could not load today’s collections.');
+      if (revision === routeRequest.current) setLoadError(e?.message || 'Could not load today’s collections.');
     } finally {
-      setLoading(false);
+      if (revision === routeRequest.current) setLoading(false);
     }
-  }, []);
+  }, [owner, session?.user.id]);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    void load();
+    return () => { routeRequest.current += 1; };
+  }, [load]));
   // This panel renders on both the Home screen and the Collections tab, so two
   // instances can be mounted at once. A channel name keyed only on the user id
   // is therefore not unique: supabase.channel() hands back the *existing*
@@ -112,7 +185,7 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
     return () => { supabase.removeChannel(channel); };
   }, [load, session?.user.id]);
 
-  const stops = day ? sortByProximity(day.collections.filter(c=>normalizedCollectionCountry(c.country)===country), point) : [];
+  const stops = day ? sortByProximity(day.collections.filter(c=>normalizedCollectionCountry(c.country)===country), point).sort((a,b)=>(savedOrder[a.shipmentId]??Number.MAX_SAFE_INTEGER)-(savedOrder[b.shipmentId]??Number.MAX_SAFE_INTEGER)) : [];
   const countryRoutes=day?.routes?.filter(r=>normalizedCollectionCountry(r.country)===country)||[];
   const collected = stops.filter((c) => c.collectionStatus === 'Collected').length;
   const remaining = stops.length - collected;
@@ -179,9 +252,9 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
     } });
   };
 
-  if (loading) return <View style={styles.panelLoading}><ActivityIndicator color={colors.primary} /></View>;
+  if (loading && !day) return <View style={styles.panelLoading}><ActivityIndicator color={colors.primary} /></View>;
 
-  if (loadError) {
+  if (loadError && !stops.length) {
     return <View style={styles.panelError}>
       <Ionicons name="cloud-offline-outline" size={34} color={colors.danger} />
       <Text style={styles.panelErrorTitle}>Couldn’t load today’s collections</Text>
@@ -194,7 +267,7 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
   }
 
   if (!country) return <Empty icon="globe-outline" title="Choose a country" text="Open Home and choose United Kingdom or Ireland before viewing collections." />;
-  if (!countryRoutes.length) {
+  if (!countryRoutes.length && !stops.length) {
     return <Empty icon="calendar-outline" title="No collection route today"
       text="No route is scheduled for today. Admin publishes routes from the collection schedule." />;
   }
@@ -204,8 +277,12 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
   }
 
   return <View>
+    {loadError && <Pressable accessibilityRole="button" style={styles.outlineButton} onPress={load}>
+      <Text style={styles.outlineText}>Showing last loaded collections. Try again</Text>
+    </Pressable>}
+    <Pressable accessibilityRole="button" style={styles.outlineButton} onPress={()=>navigation.navigate('RoutePlan')}><Text style={styles.outlineText}>Arrange stops and navigate</Text></Pressable>
     <View style={styles.runHero}>
-      <Text style={styles.heroDate}>{countryRoutes.map((r) => r.route).join(', ')}</Text>
+      <Text style={styles.heroDate}>{countryRoutes.map((r) => r.route).join(', ') || 'Today’s collections'}</Text>
       <View style={styles.runStats}>
         <HeroStat value={remaining} label="Left to collect" />
         <HeroStat value={collected} label="Collected" />
@@ -215,7 +292,7 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
         <View style={[styles.progressFill, { width: `${stops.length ? (collected / stops.length) * 100 : 0}%` }]} />
       </View>
       <Text style={styles.heroMeta}>
-        {point ? 'Nearest collection first' : 'Distance sorting unavailable'}
+        {Object.keys(savedOrder).length ? 'Your saved collection order' : point ? 'Nearest collection first' : 'Distance sorting unavailable'}
         {mappable.length < stops.length ? ` · ${stops.length - mappable.length} without a map location` : ''}
       </Text>
     </View>
@@ -241,10 +318,10 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
           id: c.shipmentId,
           latitude: Number(c.latitude),
           longitude: Number(c.longitude),
-          title: `${i + 1}. ${c.customerName || 'Collection'}`,
+          title: `${savedOrder[c.shipmentId]??stops.indexOf(c)+1}. ${c.customerName || 'Collection'}`,
           description: [c.address, c.city, c.postcode].filter(Boolean).join(', '),
           kind: 'collection' as const,
-          order: i + 1,
+          order: savedOrder[c.shipmentId]??stops.indexOf(c)+1,
           done: c.collectionStatus === 'Collected',
           })),
         ]}
@@ -259,7 +336,7 @@ export function DriverCollectionsPanel({ compact = false }: { compact?: boolean 
         const taken = Boolean(c.claimedBy && c.claimedBy !== session?.user.id && ['claimed', 'en_route', 'arrived'].includes(c.claimStatus));
         return <View key={c.shipmentId} style={styles.stopRow}>
           <View style={[styles.order, { backgroundColor: done ? colors.primarySoft : '#F2F4F7' }]}>
-            <Text style={[styles.orderText, done && { color: colors.primaryDark }]}>{i + 1}</Text>
+            <Text style={[styles.orderText, done && { color: colors.primaryDark }]}>{savedOrder[c.shipmentId]??i+1}</Text>
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.stopName}>{c.customerName || 'Collection'}</Text>
@@ -307,22 +384,9 @@ function statusTone(status: StopStatus) {
 export function DriverRunOverviewScreen({ navigation }: RunProps) {
   const { session } = useAuth();
   const {country}=useDriverCountry();
-  const [run, setRun] = useState<Run | null>(null);
-  const [stops, setStops] = useState<Stop[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { runs, stops, loading, error, load } = useDriverRegionStops(session?.user.id, country);
   const [refreshing, setRefreshing] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!session?.user.id) return;
-    const runResult = await supabase.from('driver_runs').select('id,status,route_name,run_date,vehicle_label,run_type').eq('driver_id', session.user.id).eq('run_date', todayIso()).eq('run_type','pickup').in('status', ['planned', 'active', 'completed']).order('created_at', { ascending: false }).limit(1).maybeSingle();
-    const active = runResult.data as Run | null;
-    setRun(active);
-    if (!active) { setStops([]); return; }
-    const stopResult = await supabase.from('driver_run_stops').select('id,shipment_id,stop_order,stop_type,status,address,latitude,longitude,shipment:shipments(*)').eq('run_id', active.id).order('stop_order');
-    setStops(((stopResult.data || []) as any[]).map((row) => ({ ...row, shipment: row.shipment as Shipment })).filter(row=>shipmentCollectionCountry(row.shipment)===country) as Stop[]);
-  }, [country,session?.user.id]);
-
-  useFocusEffect(useCallback(() => { let mounted = true; (async () => { await load(); if (mounted) setLoading(false); })(); return () => { mounted = false; }; }, [load]));
+  const run = runs[0];
   const refresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
   const completed = stops.filter((stop) => stop.status === 'completed').length;
   const remaining = stops.filter((stop) => !['completed', 'failed'].includes(stop.status)).length;
@@ -332,17 +396,18 @@ export function DriverRunOverviewScreen({ navigation }: RunProps) {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />}>
-        <Header title="Collections" subtitle={todayLabel()} />
+        <Header title="Collections" subtitle={todayLabel()} /><Pressable accessibilityRole="button" style={styles.outlineButton} onPress={()=>navigation.navigate('RoutePlan')}><Text style={styles.outlineText}>Arrange stops and navigate</Text></Pressable>
         <Pressable accessibilityRole="button" onPress={() => navigation.navigate('CompletedCollections')} style={styles.primaryButton}><Text style={styles.primaryText}>Completed collections and pending prices</Text></Pressable><Pressable accessibilityRole="button" onPress={() => navigation.navigate('PendingCollections')} style={styles.primaryButton}><Text style={styles.primaryText}>Pending collection sync</Text></Pressable>
 
         {/* Today's collection route and its pins — shown to any clocked-in
             driver, with no assignment needed. The assigned-run view below only
             appears when dispatch happened to build one. */}
         <DriverCollectionsPanel />
+        {error && <Text accessibilityRole="alert">{error}</Text>}
 
         {!run ? null : <>
           <View style={styles.runHero}>
-            <Text style={styles.heroDate}>{run.route_name || 'Today’s route'}</Text>
+            <Text style={styles.heroDate}>{runs.map((item) => item.route_name).filter(Boolean).join(' · ') || 'Today’s routes'}</Text>
             <View style={styles.runStats}>
               <HeroStat value={stops.length} label="Stops" />
               <HeroStat value={completed} label="Completed" />
@@ -373,18 +438,23 @@ export function DriverRunOverviewScreen({ navigation }: RunProps) {
 }
 
 export function DriverRouteMapScreen() {
-  const { session } = useAuth(); const {country}=useDriverCountry(); const [stops, setStops] = useState<Stop[]>([]); const [loading, setLoading] = useState(true);
-  useFocusEffect(useCallback(() => { (async () => { if (!session?.user.id) return; const runResult = await supabase.from('driver_runs').select('id').eq('driver_id', session.user.id).eq('run_date', todayIso()).eq('run_type','pickup').limit(1).maybeSingle(); if (runResult.data) { const result = await supabase.from('driver_run_stops').select('id,shipment_id,stop_order,stop_type,status,address,latitude,longitude,shipment:shipments(*)').eq('run_id', runResult.data.id).order('stop_order'); setStops((((result.data || []) as any[]) as Stop[]).filter(stop=>shipmentCollectionCountry(stop.shipment)===country)); } setLoading(false); })(); }, [country,session?.user.id])); if (loading) return <Loading />;
+  const { session } = useAuth();
+  const { country } = useDriverCountry();
+  const { stops, loading, error, load } = useDriverRegionStops(session?.user.id, country);
+  if (loading) return <Loading />;
   const mapped = stops.filter((stop) => Number.isFinite(Number(stop.latitude)) && Number.isFinite(Number(stop.longitude)));
-  return <SafeAreaView style={styles.safe} edges={['top']}><ScrollView contentContainerStyle={styles.content}><Header title="Route Map" subtitle={`${mapped.length} mapped stops`} />{mapped.length ? <RunMap stops={mapped.map((stop) => ({ id: stop.id, latitude: Number(stop.latitude), longitude: Number(stop.longitude), title: `${stop.stop_order}. ${stopName(stop)}`, description: stopAddress(stop), kind: stop.stop_type }))} /> : <Empty icon="map-outline" title="Map unavailable" text="Dispatch has not saved coordinates for this route. Use the address navigation buttons from stop details." />}{stops.map((stop) => <View key={stop.id} style={styles.stopRow}><View style={styles.order}><Text style={styles.orderText}>{stop.stop_order}</Text></View><View style={{ flex: 1 }}><Text style={styles.stopName}>{stopName(stop)}</Text><Text style={styles.stopSub}>{stopAddress(stop)}</Text></View></View>)}</ScrollView></SafeAreaView>;
+  return <SafeAreaView style={styles.safe} edges={['top']}><ScrollView contentContainerStyle={styles.content}><Header title="Route Map" subtitle={`${mapped.length} mapped stops`} />{error && <Pressable accessibilityRole="button" onPress={load}><Text>{error}</Text></Pressable>}{mapped.length ? <RunMap stops={mapped.map((stop) => ({ id: stop.id, latitude: Number(stop.latitude), longitude: Number(stop.longitude), title: `${stop.stop_order}. ${stopName(stop)}`, description: stopAddress(stop), kind: stop.stop_type }))} /> : <Empty icon="map-outline" title="Map unavailable" text="Dispatch has not saved coordinates for this route. Use the address navigation buttons from stop details." />}{stops.map((stop) => <View key={stop.id} style={styles.stopRow}><View style={styles.order}><Text style={styles.orderText}>{stop.stop_order}</Text></View><View style={{ flex: 1 }}><Text style={styles.stopName}>{stopName(stop)}</Text><Text style={styles.stopSub}>{stopAddress(stop)}</Text></View></View>)}</ScrollView></SafeAreaView>;
 }
 
 export function DriverRunSummaryScreen({ navigation }: NativeStackScreenProps<DriverRunStackParams, 'RunSummary'>) {
-  const { session } = useAuth(); const [run, setRun] = useState<any>(null); const [stops, setStops] = useState<any[]>([]); const [loading, setLoading] = useState(true);
-  useFocusEffect(useCallback(() => { (async () => { if (!session?.user.id) return; const r = await supabase.from('driver_runs').select('*').eq('driver_id', session.user.id).eq('run_date', todayIso()).limit(1).maybeSingle(); setRun(r.data); if (r.data) { const s = await supabase.from('driver_run_stops').select('id,status,stop_type,completed_at').eq('run_id', r.data.id); setStops(s.data || []); } setLoading(false); })(); }, [session?.user.id])); if (loading) return <Loading />;
+  const { session } = useAuth();
+  const { country } = useDriverCountry();
+  const { runs, stops, loading, error, load } = useDriverRegionStops(session?.user.id, country);
+  const allRunsCompleted = runs.length > 0 && runs.every((item) => item.status === 'completed');
+  if (loading) return <Loading />;
   const completed = stops.filter((s) => s.status === 'completed').length; const failed = stops.filter((s) => s.status === 'failed').length;
   const collectionCount = stops.filter((s) => s.stop_type === 'collection').length; const allClosed = stops.length > 0 && completed + failed === stops.length;
-  return <SafeAreaView style={styles.safe} edges={['top']}><ScrollView contentContainerStyle={styles.content}><Header title="Run Summary" subtitle={run?.route_name || todayLabel()} /><View style={styles.summarySuccess}><View style={styles.successCircle}><Ionicons name="checkmark" size={38} color={colors.white} /></View><Text style={styles.emptyTitle}>{run?.status === 'completed' ? 'Great job today!' : allClosed ? 'All stops handled' : 'Run in progress'}</Text><Text style={styles.emptyText}>{completed} of {stops.length} stops completed</Text></View><View style={styles.metricGrid}><MetricBox value={stops.length} label="Total stops" /><MetricBox value={completed} label="Completed" /><MetricBox value={failed} label="Issues" /></View><View style={styles.listCard}><Period label="Collections" value={String(collectionCount)} /><Period label="Deliveries" value={String(stops.filter((s) => s.stop_type === 'delivery').length)} /><Period label="Vehicle" value={run?.vehicle_label || '—'} /><Period label="Status" value={run?.status || '—'} /></View>{collectionCount > 0 && allClosed && run?.status !== 'completed' ? <Pressable style={styles.primaryButton} onPress={() => navigation.navigate('DepotHandover')}><Ionicons name="business-outline" size={19} color={colors.white} /><Text style={styles.primaryText}>RETURN TO DEPOT</Text></Pressable> : null}</ScrollView></SafeAreaView>;
+  return <SafeAreaView style={styles.safe} edges={['top']}><ScrollView contentContainerStyle={styles.content}><Header title="Run Summary" subtitle={runs.map((run) => run.route_name).filter(Boolean).join(' · ') || todayLabel()} />{error && <Pressable accessibilityRole="button" onPress={load}><Text>{error}</Text></Pressable>}<View style={styles.summarySuccess}><View style={styles.successCircle}><Ionicons name="checkmark" size={38} color={colors.white} /></View><Text style={styles.emptyTitle}>{allRunsCompleted ? 'Great job today!' : allClosed ? 'All stops handled' : 'Run in progress'}</Text><Text style={styles.emptyText}>{completed} of {stops.length} stops completed</Text></View><View style={styles.metricGrid}><MetricBox value={stops.length} label="Total stops" /><MetricBox value={completed} label="Completed" /><MetricBox value={failed} label="Issues" /></View><View style={styles.listCard}><Period label="Collections" value={String(collectionCount)} /><Period label="Deliveries" value={String(stops.filter((s) => s.stop_type === 'delivery').length)} /><Period label="Vehicle" value={runs.map((run) => run.vehicle_label).filter(Boolean).join(', ') || '—'} /><Period label="Status" value={allRunsCompleted ? 'completed' : runs[0]?.status || '—'} /></View>{collectionCount > 0 && allClosed && !allRunsCompleted ? <Pressable style={styles.primaryButton} onPress={() => navigation.navigate('DepotHandover')}><Ionicons name="business-outline" size={19} color={colors.white} /><Text style={styles.primaryText}>RETURN TO DEPOT</Text></Pressable> : null}</ScrollView></SafeAreaView>;
 }
 
 export function DriverStopDetailsScreen({ route, navigation }: NativeStackScreenProps<DriverRunStackParams, 'StopDetails'>) {

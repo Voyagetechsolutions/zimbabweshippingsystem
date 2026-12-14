@@ -1,3 +1,4 @@
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 import React from 'react';
 import { Separator } from '@/components/ui/separator';
 import { User, MapPin, Package, Cylinder, Phone, Mail } from 'lucide-react';
@@ -11,7 +12,7 @@ interface SummaryStepProps {
 
 const SummaryStep: React.FC<SummaryStepProps> = ({ data, total }) => {
   const { config: business } = useBusinessConfiguration();
-  const drumPrice=Number(business.catalogue.find((item)=>item.id==='plastic_drum')?.priceUK)||0;
+  const drumPrice=catalogueUnitPrice(business.catalogue.find(item=>item.id==='plastic_drum'),'United Kingdom',data.shipment.drums) ?? 0;
 
   return (
     <div className="space-y-6">

@@ -6,7 +6,10 @@ import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { colors, spacing } from '../../theme';
 
-export const customerActivityTypes = ['new_booking', 'quote_request', 'customer_enquiry', 'support_enquiry'];
+export const customerActivityTypes = [
+  'new_booking', 'quote_request', 'customer_enquiry', 'support_enquiry',
+  'regional_booking', 'regional_quote', 'regional_enquiry', 'regional_support',
+];
 
 type Notice = {
   id: string;
@@ -49,13 +52,13 @@ export default function CustomerActivityScreen() {
   const open = async (notice: Notice) => {
     setError('');
     try {
-      if (notice.type === 'new_booking') {
+      if (notice.type === 'new_booking' || notice.type === 'regional_booking') {
         const { data, error: failure } = await supabase.from('shipments').select('*').eq('id', notice.related_id).is('deleted_at', null).single();
         if (failure) throw failure;
         navigation.navigate('ShipmentDetail', { shipment: data });
-      } else if (notice.type === 'quote_request') {
+      } else if (notice.type === 'quote_request' || notice.type === 'regional_quote') {
         navigation.navigate('CustomQuotes', { quoteId: notice.related_id });
-      } else if (notice.type === 'customer_enquiry') {
+      } else if (notice.type === 'customer_enquiry' || notice.type === 'regional_enquiry') {
         const { data, error: failure } = await supabase.from('customer_requests')
           .select('customer_name,request_type,message,whatsapp_number').eq('id', notice.related_id).single();
         if (failure) throw failure;

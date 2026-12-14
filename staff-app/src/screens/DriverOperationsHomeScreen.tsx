@@ -17,7 +17,8 @@ import {
   loadDriverOperationsDay, loadPresence, navigationUrls, setPresence,
   type DriverJob, type DriverOperationsDay,
 } from '../lib/driverOperations';
-import { isIrishAddress, loadCollectionsAhead, type ScheduledDay } from '../lib/collections';
+import { loadCollectionsAhead, type ScheduledDay } from '../lib/collections';
+import { collectionIsIrish } from '../lib/collectionCountry';
 import { BACKEND_PENDING_MESSAGE, isMissingBackend } from '../lib/offlineQueue';
 import { COMPANY, COMPANY_WHATSAPP_URL } from '../config/company';
 import { startOperationalTracking, stopOperationalTracking } from '../lib/driverBackgroundLocation';
@@ -32,7 +33,7 @@ const COUNTRY_ORDER: DriverCountry[] = ['United Kingdom','Ireland','Zimbabwe'];
 // cached day written by an older build.
 function jobCountry(job:DriverJob):DriverCountry {
   if (job.kind === 'delivery') return 'Zimbabwe';
-  return isIrishAddress(job.country, job.postcode) ? 'Ireland' : 'United Kingdom';
+  return collectionIsIrish(job.country, job.postcode) ? 'Ireland' : 'United Kingdom';
 }
 function countryWorkLabel(country:DriverCountry){return country==='Zimbabwe'?'Deliveries':'Collections';}
 
@@ -304,7 +305,7 @@ export default function DriverOperationsHomeScreen() {
   };
 
   const weekDays = week.map(item => ({ ...item, collections: item.collections.filter(c =>
-    !selectedCountry || (isIrishAddress(c.country, c.postcode) ? 'Ireland' : 'United Kingdom') === selectedCountry) }))
+    !selectedCountry || (collectionIsIrish(c.country, c.postcode) ? 'Ireland' : 'United Kingdom') === selectedCountry) }))
     .filter(item => item.collections.length);
   const refresh = async () => { setRefreshing(true); await Promise.all([load(), loadWeek()]); setRefreshing(false); };
   const openAhead = (c: ScheduledDay['collections'][number]) => navigation.navigate('Route', {
@@ -338,6 +339,7 @@ export default function DriverOperationsHomeScreen() {
       </ScrollView>
       <View style={styles.sectionRow}>
         <View style={styles.segment}>{(['today','week'] as const).map(value => <Pressable key={value} style={[styles.segmentButton,period === value && styles.segmentActive]} onPress={() => setPeriod(value)}><Text style={[styles.segmentText,period === value && styles.segmentTextActive]}>{value === 'today' ? 'Today' : 'This week'}</Text></Pressable>)}</View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Arrange stops and navigate" style={styles.segmentButton} onPress={()=>navigation.navigate('Route',{screen:'RoutePlan',initial:false})}><Ionicons name="reorder-three" size={20} color={colors.primary}/><Text>Arrange stops</Text></Pressable>
         <Pressable style={styles.segmentButton} onPress={() => navigation.navigate('Route',{screen:'FindShipment',initial:false})}><Ionicons name="search" size={18} color={colors.primary}/><Text style={styles.segmentText}>Find shipment</Text></Pressable>
       </View>
       {loading ? <ActivityIndicator size="large" color={colors.primary}/> : null}

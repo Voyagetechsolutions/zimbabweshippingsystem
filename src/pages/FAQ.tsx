@@ -1,3 +1,4 @@
+import { cataloguePriceSummary } from '@/utils/cataloguePricing';
 import { doorDeliveryFee } from '@/utils/bookingRules';
 import React, { useState } from 'react';
 import { Helmet } from 'react-helmet';
@@ -85,7 +86,7 @@ const FAQ = () => {
         },
         {
           question: 'What are the UK drum prices?',
-          answer: `UK drum shipping is £${ukDrum} per drum, regardless of quantity.`
+          answer: `UK drum shipping: ${cataloguePriceSummary(drum,'United Kingdom')}. Metal and plastic shipping drums count together.`
         },
         {
           question: 'When do I need to pay for my shipment?',

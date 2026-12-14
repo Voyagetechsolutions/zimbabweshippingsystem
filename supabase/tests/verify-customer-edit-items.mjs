@@ -112,4 +112,51 @@ await test('other customers and anonymous users cannot edit bookings or call pri
  await uid(driver);await assert.rejects(edit(id,{recipient:draft.recipient}),/Booking not found/);await uid('');await assert.rejects(edit(id,{recipient:draft.recipient}),/Sign in/);
  const access=(await q("select has_function_privilege('anon','update_customer_shipment(uuid,jsonb)','EXECUTE') as edit,has_function_privilege('authenticated','normalize_drum_purchases(jsonb)','EXECUTE') as normalize"))[0];assert.deepEqual(access,{edit:false,normalize:false});
 });
-console.log(`${passed} customer edit database checks passed`);await db.close();
+await db.exec(`create schema if not exists private;
+alter table app_configuration add column audience text default 'public',add column description text,add column active boolean default true;
+alter table catalogue_items add column note text,add column description text,add column category text default 'shipment',add column sort_order integer default 0;
+create or replace function public.is_staff_member() returns boolean language sql stable as $$select false$$;`);
+await db.exec(fs.readFileSync('supabase/migrations/20261130164002_database_quantity_shipping_prices.sql','utf8'));
+const priceLines=async(p)=>(await q('select reprice_booking_items($1::jsonb,\'[]\') lines',[JSON.stringify({country:'United Kingdom',deliveryMethod:'self_collection',...p})]))[0].lines;
+for(const [quantity,unit] of [[1,280],[2,260],[3,260],[4,260],[5,250],[6,250]])await test(`UK ${quantity} shipping drums use £${unit} each from database tiers`,async()=>{
+ const lines=await priceLines({items:{plastic_drum:quantity}});assert.equal(lines[0].unitPrice,unit);assert.equal(lines[0].quantity*lines[0].unitPrice,quantity*unit);
+});
+await test('mixed metal/plastic quantities share a tier and empty drum purchases do not count toward it',async()=>{
+ let lines=await priceLines({items:{plastic_drum:2,metal_drum:3}});assert.deepEqual(lines.map(l=>l.unitPrice),[250,250]);
+ lines=await priceLines({items:{plastic_drum:1},purchaseDrums:{metal:5,plastic:0},sealsRequested:1,deliveryMethod:'door'});
+ assert.equal(lines.find(l=>l.description==='Drum shipping').unitPrice,280);
+ assert.equal(lines.find(l=>l.description==='Metal drum purchased from us').unitPrice,40);
+ assert.equal(lines.find(l=>l.description==='Metal coded seal').unitPrice,5);
+ assert.equal(lines.find(l=>l.description.startsWith('Zimbabwe door delivery')).unitPrice,25);
+});
+await test('Ireland retains its catalogue shipping price at every quantity',async()=>{
+ for(const quantity of [1,2,4,5,6])assert.equal((await priceLines({country:'Ireland',items:{plastic_drum:quantity}}))[0].unitPrice,180);
+});
+await uid(owner);
+const tierBooking=(await book({...draft,country:'United Kingdom',sender:{...draft.sender,country:'United Kingdom'},items:{plastic_drum:2,metal_drum:3},sealsRequested:0,deliveryMethod:'self_collection',paymentMethod:'Bank Transfer'})).id;
+const savedTierInvoice=(await row(tierBooking)).metadata.invoice;
+await test('new booking invoice agrees with the displayed five-drum tier',async()=>{assert.equal(savedTierInvoice.items.reduce((n,l)=>n+l.quantity*l.unitPrice,0),1250);});
+await test('one database configuration change updates server pricing and public catalogue without rewriting old invoices',async()=>{
+ const updated={UK:[{minQuantity:1,maxQuantity:1,unitPrice:301},{minQuantity:2,maxQuantity:4,unitPrice:279},{minQuantity:5,maxQuantity:null,unitPrice:263}]};
+ await q("update app_configuration set value=$1::jsonb where key='drum_shipping_pricing'",[JSON.stringify(updated)]);
+ assert.equal((await priceLines({items:{plastic_drum:5}}))[0].unitPrice,263);
+ const app=(await q('select get_app_configuration() data'))[0].data;
+ const item=app.catalogue.find(c=>c.id==='plastic_drum');assert.equal(item.priceUK,301);assert.deepEqual(item.priceTiersUK,updated.UK);
+ assert.deepEqual((await row(tierBooking)).metadata.invoice,savedTierInvoice);
+ assert.equal((await q("select has_function_privilege('anon','private.uk_drum_shipping_unit_price(numeric)','EXECUTE') allowed"))[0].allowed,false);
+});
+await test('editing an issued invoice after a rate change preserves old charges and payments, pricing only additions at the current tier',async()=>{
+ const metadata=(await row(tierBooking)).metadata;
+ metadata.invoice.invoiceNumber='LOCKED-TIER-INVOICE';metadata.invoice.payments=[{id:'existing-tier-payment',amount:100,method:'Cash',status:'confirmed'}];
+ await q('update shipments set metadata=$2::jsonb where id=$1',[tierBooking,JSON.stringify(metadata)]);
+ await edit(tierBooking,{...draft,country:'United Kingdom',sender:{...draft.sender,country:'United Kingdom'},items:{plastic_drum:3,metal_drum:3},sealsRequested:0,deliveryMethod:'self_collection',paymentMethod:'Bank Transfer'});
+ const invoice=(await row(tierBooking)).metadata.invoice;
+ assert.equal(invoice.items.filter(l=>l.unitPrice===250).reduce((n,l)=>n+l.quantity,0),5);
+ assert.equal(invoice.items.filter(l=>l.unitPrice===263).reduce((n,l)=>n+l.quantity,0),1);
+ assert.deepEqual(invoice.payments,metadata.invoice.payments);
+});
+await test('malformed, overlapping and incomplete tier updates are rejected',async()=>{
+ for(const UK of [[],[{minQuantity:2,maxQuantity:null,unitPrice:100}],[{minQuantity:1,maxQuantity:4,unitPrice:100},{minQuantity:4,maxQuantity:null,unitPrice:90}],[{minQuantity:1,maxQuantity:5,unitPrice:100}],[{minQuantity:1,maxQuantity:null,unitPrice:'100'}]])
+  await assert.rejects(q("update app_configuration set value=$1::jsonb where key='drum_shipping_pricing'",[JSON.stringify({UK})]));
+});
+console.log(`${passed} customer edit and pricing database checks passed`);await db.close();

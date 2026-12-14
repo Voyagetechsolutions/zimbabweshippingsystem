@@ -1,6 +1,14 @@
 const { getDefaultConfig } = require('expo/metro-config');
 const path = require('path');
 const config = getDefaultConfig(__dirname);
-// Pure booking rules are shared with the website; watch them for native builds.
-config.watchFolders = [...(config.watchFolders || []), path.resolve(__dirname, '../src/utils')];
+const sharedUtils = path.resolve(__dirname, '../src/utils');
+config.watchFolders = [...(config.watchFolders || []), sharedUtils];
+
+// Shared booking hooks must use the same React instance as the customer app.
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const fromSharedUtils = context.originModulePath.startsWith(sharedUtils + path.sep);
+  const isReact = moduleName === 'react' || moduleName.startsWith('react/');
+  const request = fromSharedUtils && isReact ? path.join(__dirname, 'node_modules', moduleName) : moduleName;
+  return context.resolveRequest(context, request, platform);
+};
 module.exports = config;

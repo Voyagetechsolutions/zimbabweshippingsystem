@@ -4,12 +4,11 @@ import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { SimplifiedBookingForm } from './SimplifiedBookingForm';
 
-const mocks = vi.hoisted(() => ({ user: null as any, toast: vi.fn(), rpc: vi.fn(), route: vi.fn(), offer: vi.fn(), profile: null as any }));
+const mocks = vi.hoisted(() => ({ user: null as any, toast: vi.fn(), rpc: vi.fn(), profile: null as any }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock('./SavedShipmentDetails', () => ({ default: () => null }));
-vi.mock('@/utils/postalCodeUtils', () => ({ initializeRouteCache: vi.fn(), getRouteForPostalCode: mocks.route, getIrelandRouteForCity: () => null, irelandCities: [] }));
-vi.mock('@/utils/collectionOptions', async () => ({ ...(await vi.importActual<any>('@/utils/collectionOptions')), fetchCollectionOffer: mocks.offer }));
+vi.mock('@/utils/postalCodeUtils', () => ({ initializeRouteCache: vi.fn(), getIrelandRouteForCity: () => null, irelandCities: [] }));
 vi.mock('@/utils/addressLookup', () => ({
   coverageForPostcode: () => ({ status: 'unknown', route: null, message: '' }),
   autocompletePostcode: async () => [], lookupPostcode: async () => null,
@@ -26,9 +25,8 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: mocks.rpc, f
 
 beforeEach(() => {
   mocks.user = null; mocks.profile=null;
-  mocks.route.mockReturnValue(null);
-  mocks.offer.mockResolvedValue({ route: null, scheduleId: null, options: [] });
   vi.clearAllMocks();
+  mocks.rpc.mockResolvedValue({ data: [], error: null });
   Element.prototype.scrollIntoView = vi.fn();
 });
 const mount = async () => {const r=render(<MemoryRouter><SimplifiedBookingForm /></MemoryRouter>);fireEvent.click(await screen.findByRole('button',{name:'Start booking from United Kingdom'}));return r;};
@@ -39,6 +37,7 @@ async function itemsStep() {
   enter('First Name', 'Test'); enter('Last Name', 'Customer'); enter('Email Address', 'test@example.com');
   enter('Phone Number', '07123456789'); enter('Pickup Address', '10 Example Street');
   enter('City', 'London'); enter('Postal Code', 'SW1A 1AA');
+  await screen.findByText(/There is no collection route for this address/);
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
   enter('Full Name', 'Receiver'); enter('Phone Number', '+263771234567');
   enter('Delivery Address', '10 Example Road'); enter('City', 'Harare');
@@ -50,30 +49,28 @@ describe('booking field feedback', () => {
     await mount();
     enter('City','Corby');
     enter('Postal Code','ZZ1 1AA');
-    await screen.findByText(/Collection route needs confirmation/);
-    expect(mocks.route).toHaveBeenCalledWith('ZZ1 1AA','England');
-    const calls=mocks.route.mock.calls.length;
+    await screen.findByText(/There is no collection route for this address/);
+    expect(mocks.rpc).toHaveBeenCalledWith('booking_collection_options', {p_country:'England', p_postcode:'ZZ11AA', p_city:''});
+    const calls=mocks.rpc.mock.calls.length;
     enter('City','Nottingham');
     await act(async () => {});
-    expect(mocks.route.mock.calls).toHaveLength(calls);
-    expect(mocks.offer).not.toHaveBeenCalled();
+    expect(mocks.rpc.mock.calls).toHaveLength(calls);
     fireEvent.click(screen.getByRole('button',{name:'Continue'}));
     expect(screen.getByLabelText('Pickup Address')).toHaveAccessibleDescription(/Pickup address: enter the street/);
   });
 
   it('ignores an old postcode response after the customer changes or clears the postcode', async () => {
-    const pending = new Map<string, (value: any) => void>();
-    mocks.route.mockImplementation((code: string) => code.startsWith('NN') ? 'NORTHAMPTON ROUTE' : 'NOTTINGHAM ROUTE');
-    mocks.offer.mockImplementation((route: string) => new Promise(resolve => pending.set(route, resolve)));
+    const pending = new Map<string, (value: unknown) => void>();
+    mocks.rpc.mockImplementation((_name, input) => new Promise(resolve => pending.set(input.p_postcode, resolve)));
     await mount();
     enter('Postal Code', 'NN17 1AA');
-    await waitFor(() => expect(pending.has('NORTHAMPTON ROUTE')).toBe(true));
+    await waitFor(() => expect(pending.has('NN171AA')).toBe(true));
     enter('Postal Code', 'NG1 1AA');
-    await waitFor(() => expect(pending.has('NOTTINGHAM ROUTE')).toBe(true));
-    await act(async () => pending.get('NOTTINGHAM ROUTE')!({ route: 'NOTTINGHAM ROUTE', scheduleId: 'ng', options: [] }));
-    expect(screen.getAllByText('NOTTINGHAM ROUTE').length).toBeGreaterThan(0);
+    await waitFor(() => expect(pending.has('NG11AA')).toBe(true));
+    await act(async () => pending.get('NG11AA')!({ data:[{ name: 'NOTTINGHAM ROUTE', id: 'ng', dates: [] }], error: null }));
+    expect(screen.getByRole('combobox', { name:'Collection route' })).toHaveValue('ng');
     enter('Postal Code', '');
-    await act(async () => pending.get('NORTHAMPTON ROUTE')!({ route: 'NORTHAMPTON ROUTE', scheduleId: 'nn', options: [] }));
+    await act(async () => pending.get('NN171AA')!({ data:[{ name: 'NORTHAMPTON ROUTE', id: 'nn', dates: [] }], error: null }));
     expect(screen.queryAllByText('NORTHAMPTON ROUTE')).toHaveLength(0);
     expect(screen.queryAllByText('NOTTINGHAM ROUTE')).toHaveLength(0);
   });
@@ -91,13 +88,31 @@ describe('booking field feedback', () => {
     expect(screen.queryByText('First name: enter your first name.')).not.toBeInTheDocument();
     expect(mocks.toast).not.toHaveBeenCalled();
   });
-  it('asks guests to sign in for Other Items instead of asking for a hidden description', async () => {
+  it('lets guests describe other items without signing in', async () => {
     await itemsStep();
     fireEvent.click(screen.getByLabelText('Other Items', { exact: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(screen.getByText(/Other Items: sign in or create an account/)).toBeVisible();
-    expect(screen.queryByText(/Other Items, item 1:/)).not.toBeInTheDocument();
-    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Description for item 1')).toHaveAccessibleDescription(/add a description/);
+    enter('Description for item 1', 'Camp chairs');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText('Step 4 of 6')).toBeVisible();
+  });
+
+  it('filters the collection date dropdown to the selected route', async () => {
+    const option = (id: string, date: string) => ({ id, date, label: date, periodId: 'period', period: 'December' });
+    mocks.rpc.mockResolvedValue({data: [
+      {id:'nn', name:'Northampton', dates:[option('nn-19','2026-12-19'), option('nn-20','2026-12-20')]},
+      {id:'nn-alt', name:'Northampton alternate', dates:[option('alt-22','2026-12-22')]},
+    ], error:null});
+    await mount();
+    enter('Postal Code', 'NN17 1AA');
+    const route = await screen.findByRole('combobox', { name:'Collection route' });
+    const date = screen.getByRole('combobox', { name:'Collection date' });
+    fireEvent.change(date, { target:{ value:'nn-20' } });
+    expect(date).toHaveValue('nn-20');
+    fireEvent.change(route, { target:{ value:'nn-alt' } });
+    expect(date).toHaveValue('alt-22');
+    expect(screen.queryByRole('option', { name:'2026-12-20' })).not.toBeInTheDocument();
   });
   it('keeps a typed chairs description, identifies a blank second row, and continues when that row is removed', async () => {
     mocks.user = { id: 'test-customer', email: 'test@example.com' };
@@ -120,7 +135,7 @@ describe('booking field feedback', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByText('Step 4 of 6')).toBeVisible();
-    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.rpc.mock.calls.some(([name]) => name === 'create_public_booking')).toBe(false);
   });
 });
 
@@ -129,7 +144,7 @@ it('shows a separate country choice before the booking form',async()=>{
  const button=await screen.findByRole('button',{name:'Start booking from Ireland'});
  expect(screen.queryByLabelText('First Name')).not.toBeInTheDocument();
  fireEvent.click(button);expect(await screen.findByLabelText('First Name')).toBeInTheDocument();
- expect(screen.getByLabelText('Postal code / Eircode (optional)')).toBeInTheDocument();
+ expect(screen.getByLabelText('Postal code / Eircode *')).toBeInTheDocument();
 });
 it('starts from the saved Irish pickup address without a country prompt',async()=>{
  mocks.user={id:'customer',email:'customer@example.test'};mocks.profile={pickup_address:'1 Dublin Road',pickup_city:'Dublin',country:'Ireland'};
@@ -141,7 +156,8 @@ it('starts from the saved Irish pickup address without a country prompt',async()
 it('uses Ireland purchase prices in both drum choices and their totals',async()=>{
  render(<MemoryRouter><SimplifiedBookingForm/></MemoryRouter>);
  fireEvent.click(await screen.findByRole('button',{name:'Start booking from Ireland'}));
- enter('First Name','Ireland');enter('Last Name','Test');enter('Email Address','ireland@example.test');enter('Phone Number','+353850000001');enter('Pickup Address','1 Test Road');enter('City','Dublin');
+ enter('First Name','Ireland');enter('Last Name','Test');enter('Email Address','ireland@example.test');enter('Phone Number','+353850000001');enter('Pickup Address','1 Test Road');enter('City','Dublin');enter('Postal code / Eircode *','D01 F2P8');
+ await screen.findByText(/There is no collection route for this address/);
  fireEvent.click(screen.getByRole('button',{name:'Continue'}));
  enter('Full Name','Receiver');enter('Phone Number','+263771234567');enter('Delivery Address','2 Test Road');enter('City','Harare');
  fireEvent.click(screen.getByRole('button',{name:'Continue'}));

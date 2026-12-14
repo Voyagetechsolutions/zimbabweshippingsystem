@@ -1,3 +1,4 @@
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 import React from 'react';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -20,7 +21,7 @@ interface ShipmentStepProps {
 
 const ShipmentStep: React.FC<ShipmentStepProps> = ({ data, onChange }) => {
   const { config: business } = useBusinessConfiguration();
-  const drumPrice=Number(business.catalogue.find((item)=>item.id==='plastic_drum')?.priceUK)||0;
+  const drumPrice=catalogueUnitPrice(business.catalogue.find(item=>item.id==='plastic_drum'),'United Kingdom',data.drums) ?? 0;
 
   const incrementDrums = () => onChange({ drums: data.drums + 1 });
   const decrementDrums = () => onChange({ drums: Math.max(0, data.drums - 1) });

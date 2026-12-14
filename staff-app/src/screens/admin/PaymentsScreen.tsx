@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
+import { useAdminRegion } from '../../context/AdminRegionContext';
 import { moneyMap } from '../../lib/format';
 import { customerName } from '../../lib/format';
 import { colors, radius, shadow, spacing } from '../../theme';
@@ -15,8 +16,17 @@ const paidStatuses = new Set(['completed', 'paid', 'success', 'succeeded']);
 const methods: Record<string, string> = { standard: 'Card / Bank', cashOnCollection: 'Cash on Collection', payOnArrival: 'Pay on Arrival', agentQuote: 'Agent Quote' };
 
 export default function PaymentsScreen() {
+  const region = useAdminRegion();
   const navigation = useNavigation<any>(); const [rows, setRows] = useState<Payment[]>([]); const [customers,setCustomers]=useState<CustomerRecord[]>([]); const [filter, setFilter] = useState<Filter>('pending'); const [query,setQuery]=useState(''); const [loading, setLoading] = useState(true); const [refreshing, setRefreshing] = useState(false);
-  const load = useCallback(async () => { const [result,customerResult] = await Promise.all([supabase.from('payments').select('id,amount,currency,payment_method,payment_status,transaction_id,reconciled_at,created_at,shipment_id,shipment:shipments(user_id,tracking_number,customer_reference,metadata)').order('created_at', { ascending: false }),supabase.rpc('admin_customer_records')]); setRows((result.data as any[]) || []); setCustomers((customerResult.data as CustomerRecord[])||[]); setLoading(false); }, []);
+  const load = useCallback(async () => {
+    const [result, customerResult] = await Promise.all([
+      supabase.from('payments').select('id,amount,currency,payment_method,payment_status,transaction_id,reconciled_at,created_at,shipment_id,shipment:shipments(user_id,tracking_number,customer_reference,metadata)').order('created_at', { ascending: false }),
+      supabase.rpc(region ? 'regional_customer_list' : 'admin_customer_records'),
+    ]);
+    setRows((result.data as any[]) || []);
+    setCustomers(Array.isArray(customerResult.data) ? customerResult.data : []);
+    setLoading(false);
+  }, [region]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const counts = useMemo(() => ({ all: rows.length, pending: rows.filter((r) => !paidStatuses.has((r.payment_status || '').toLowerCase()) && (r.payment_status || '').toLowerCase() !== 'overdue').length, paid: rows.filter((r) => paidStatuses.has((r.payment_status || '').toLowerCase())).length, overdue: rows.filter((r) => (r.payment_status || '').toLowerCase() === 'overdue').length }), [rows]);
   const filtered = useMemo(() => rows.filter((row) => {const match=filter === 'all' || (filter === 'paid' ? paidStatuses.has((row.payment_status || '').toLowerCase()) : filter === 'overdue' ? (row.payment_status || '').toLowerCase() === 'overdue' : !paidStatuses.has((row.payment_status || '').toLowerCase()) && (row.payment_status || '').toLowerCase() !== 'overdue');const q=query.toLowerCase();return match&&(!q||JSON.stringify(row).toLowerCase().includes(q));}), [rows, filter,query]);

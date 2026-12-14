@@ -7,6 +7,7 @@ import { Alert } from '../../lib/alerts';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
+import { useAdminRegion } from '../../context/AdminRegionContext';
 import { supabase } from '../../lib/supabase';
 import { Avatar, EmptyState, Loading, SearchBar, SectionLabel } from '../../components/adminui';
 import {
@@ -61,7 +62,7 @@ function collectionAddressOf(s: Shipment) {
   return [p.address, p.city, p.postcode || p.postalCode].filter(Boolean).join(', ');
 }
 function collectionCountryOf(s: Shipment) {
-  const raw = String(senderOf(s).country || s.metadata?.collection?.country || '').toLowerCase();
+  const raw = String(s.metadata?.collection?.serviceRegion || senderOf(s).country || s.metadata?.collection?.country || '').toLowerCase();
   if (raw.includes('ireland')) return 'Ireland';
   if (raw) return 'United Kingdom';
   return 'Unknown';
@@ -96,6 +97,7 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
   const countryOf = (s: Shipment) => delivery ? 'Zimbabwe' : collectionCountryOf(s);
   const routeOf = (s: Shipment) => delivery ? String(s.metadata?.delivery?.route || deliveryRecipient(s).city || '') : collectionRouteOf(s);
   const { session } = useAuth();
+  const region = useAdminRegion();
   const [runDate,setRunDate] = useState<string>(route?.params?.date || new Date().toISOString().slice(0, 10));
   // Opened from a collection group: work only that group. Opened from the
   // dispatch board with no group, every open collection is offered — which is
@@ -122,10 +124,12 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
   const load = useCallback(async () => {
     setError(null);
     try {
+      let shipmentQuery = supabase.from('shipments')
+        .select('id,tracking_number,customer_reference,collection_status,collection_schedule_id,collection_run_id,status,destination,pickup_latitude,pickup_longitude,metadata')
+        .is('deleted_at', null);
+      if (runId) shipmentQuery = shipmentQuery.eq('collection_run_id', runId);
       const [shipmentResult, scheduleResult, driverResult] = await Promise.all([
-        supabase.from('shipments')
-          .select('id,tracking_number,customer_reference,collection_status,collection_schedule_id,collection_run_id,status,destination,pickup_latitude,pickup_longitude,metadata')
-          .is('deleted_at', null).limit(1000),
+        shipmentQuery.limit(1000),
         supabase.from('collection_schedules').select('id,route,country,pickup_date').limit(300),
         supabase.from('profiles').select('id,full_name,email,role,driver_type,staff_active,on_leave,is_admin')
           .or('role.eq.driver,role.eq.admin,role.eq.logistics,is_admin.eq.true').order('full_name'),
@@ -135,7 +139,7 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
       // still calls uncollected are already In Transit or Delivered — so the
       // real status is what decides whether something is route material.
       const pending = ((shipmentResult.data as Shipment[]) || []).filter(s => delivery ? readyForZimbabweDelivery(s) : String(s.collection_status || '') !== 'Collected' && ['booking confirmed','confirmed','pending'].includes(String(s.status || '').toLowerCase()));
-      setShipments(runId ? pending.filter((s) => s.collection_run_id === runId) : pending);
+      setShipments(pending);
       setSchedules(scheduleResult.error ? [] : ((scheduleResult.data as ScheduleRow[]) || []));
       setDrivers(driverResult.error ? [] : ((driverResult.data as any[]) || []).filter(d => d.staff_active !== false && !d.on_leave && (!d.driver_type || d.driver_type === 'both' || d.driver_type === runType || d.is_admin || d.role === 'admin' || d.role === 'logistics')));
 
@@ -201,10 +205,14 @@ export default function DispatchRouteBuilderScreen({ navigation, route }: any) {
 
     setSaving(true);
     try {
-      const planned=await supabase.rpc(delivery ? 'admin_plan_delivery_run' : 'admin_plan_collection_run',{p_driver_id:driverId,p_date:runDate,p_route:routeName.trim(),p_shipment_ids:pickedIds,p_run_id:route?.params?.driverRunId || null});
+      const args = { p_driver_id: driverId, p_date: runDate, p_route: routeName.trim(),
+        p_shipment_ids: pickedIds, p_run_id: route?.params?.driverRunId || null };
+      const planned = region && runId && !delivery
+        ? await supabase.rpc('regional_plan_collection_group', { ...args, p_group_id: runId })
+        : await supabase.rpc(delivery ? 'admin_plan_delivery_run' : 'admin_plan_collection_run', args);
       if(planned.error)throw planned.error;
       const driverRunId=planned.data as string;
-      if(runId && !delivery){const grouped=await supabase.from('collection_runs').update({driver_run_id:driverRunId,status:'active'}).eq('id',runId);if(grouped.error)throw grouped.error;}
+      if(!region && runId && !delivery){const grouped=await supabase.from('collection_runs').update({driver_run_id:driverRunId,status:'active'}).eq('id',runId);if(grouped.error)throw grouped.error;}
       const rows=pickedIds;const skipped=0;
 
       // The stop carries the window for the driver; the slot carries it for the
@@ -297,7 +305,7 @@ ${moved.length} customer${moved.length === 1 ? ' was' : 's were'} moved off the 
 
         <SectionLabel text={`${delivery ? 'Deliveries' : 'Collections'}${pickedIds.length ? ` · ${pickedIds.length} selected` : ''}`} />
         <View style={styles.filterRow}>
-          {(delivery ? ['All'] as const : COUNTRY_FILTERS).map((option) => (
+          {(!region && !delivery ? COUNTRY_FILTERS : []).map((option) => (
             <Pressable accessibilityRole="button" key={option} style={[styles.filter, country === option && styles.filterActive]} onPress={() => setCountry(option)}>
               <Text style={[styles.filterText, country === option && styles.filterTextActive]}>{option === 'United Kingdom' ? 'UK' : option.toUpperCase()}</Text>
             </Pressable>

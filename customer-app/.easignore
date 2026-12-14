@@ -7,12 +7,16 @@
 **/web-build/
 **/dist-release-check/
 .git/
+**/.env*
+**/google-service-account.json
+**/credentials.json
+**/dist-*/
 
 # Unrelated monorepo projects and release material.
 /staff-app/
 /tmp/
 /public/
-/src/
+# Booking rules in ../src/utils are required by native builds.
 /supabase/
 /whatsapp-bot/
 /old whatsapp bots/

@@ -20,6 +20,12 @@
       "autoIncrement": true,
       "environment": "production"
     },
+    "play-store": {
+      "extends": "production",
+      "android": {
+        "buildType": "app-bundle"
+      }
+    },
     "ios-simulator": {
       "distribution": "internal",
       "ios": {

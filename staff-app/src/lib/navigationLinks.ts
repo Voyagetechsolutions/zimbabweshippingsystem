@@ -102,13 +102,15 @@ export function navigationOptions(target: NavTarget, platform: string): NavOptio
  * collections. So the list is capped and the caller is told how many made it,
  * rather than being handed a link that lies about where it goes.
  */
-export const MAX_WAYPOINTS = 9;
+// Mobile browser fallback supports three waypoints; native Maps may support more.
+export const MAX_WAYPOINTS = 3;
 
 export function multiStopGoogleMapsUrl(
   start: NavTarget | null,
   stops: NavTarget[],
 ): { url: string; covered: number } | null {
-  const usable = stops.map(destination).filter((d): d is string => Boolean(d));
+  const usable: string[]=[];
+  for(const stop of stops){const value=destination(stop);if(!value)break;usable.push(value);}
   if (!usable.length) return null;
 
   // The final stop is the destination; everything before it is a waypoint.

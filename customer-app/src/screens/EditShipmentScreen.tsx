@@ -3,7 +3,7 @@ import { bookingQuantityProblem, drumQuantities, setDrumQuantity } from '../../.
 import { editableBooking } from '../../../src/utils/editableBooking';
 import { bookableCatalogueItem } from '../../../src/utils/bookingRules';
 import { scheduleMatchesPostcode } from '../lib/postcode';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { KeyboardAwareScroll } from '../components/KeyboardAwareScroll';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +19,7 @@ import { receiverOnlyEdit, receiverEditClosed } from '../lib/bookingEditPolicy';
 
 export default function EditShipmentScreen() {
   const navigation = useNavigation<any>();
+  const initializedId=useRef<string|null>(null);
   const { id } = useRoute<any>().params || {};
   const { palette } = useAppTheme();
   // Keep "Save changes" clear of Android's system navigation bar.
@@ -40,7 +41,7 @@ export default function EditShipmentScreen() {
   const [details,setDetails]=useState<any>({items:{},sealsRequested:0,purchaseDrums:null,goodsDescription:''});
   const [invoiceIssued,setInvoiceIssued]=useState(false);
 
-  useEffect(() => { if(configLoading || configError)return; let active=true; (async () => { try {
+  useEffect(() => { if(configLoading || configError || initializedId.current===id)return; let active=true; (async () => { try {
     const [{ data: shipment, error }, { data: dates }] = await Promise.all([
       supabase.from('shipments').select('id,origin,destination,status,collection_status,driver_status,metadata').eq('id', id).single(),
       // Every collection still open, not one per route: a route runs once a
@@ -60,6 +61,7 @@ export default function EditShipmentScreen() {
     if (receiverEditClosed(shipment)) { Alert.alert('Contact the team', 'Delivery has started or this booking is closed. Please contact us to make a correction.'); navigation.goBack(); return; }
     setReceiverOnly(receiverOnlyEdit(shipment)); if(receiverOnlyEdit(shipment))setSection('receiver');
     setSender({...meta.sender || meta.senderDetails || {},postalCode:meta.sender?.postalCode||meta.sender?.postcode||meta.senderDetails?.postalCode||''}); setRecipient(meta.recipient || meta.recipientDetails || {}); setCollection(meta.collection || {});
+    initializedId.current=id;
     const editable=editableBooking(meta,business.catalogue);setDetails(editable);setOriginalDetails(editable);setInvoiceIssued(Boolean(meta.invoice?.invoiceNumber));
     setPaymentMethod(meta.pricing?.paymentMethod || 'Bank Transfer');
     const ireland = String(meta.sender?.country || '').toLowerCase().includes('ireland');

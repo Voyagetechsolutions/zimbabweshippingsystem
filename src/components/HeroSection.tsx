@@ -1,3 +1,4 @@
+import { cataloguePriceTiers } from '@/utils/cataloguePricing';
 import React, { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ArrowRight, Star, ShieldCheck, Truck, Phone, Search, Calendar } from 'lucide-react';
@@ -85,7 +86,7 @@ const HeroSection: React.FC = () => {
           <p className="mt-6 max-w-xl text-lg leading-relaxed text-gray-200">
             Free collection across the UK &amp; Ireland, door-to-door delivery to every
             city in Zimbabwe, with secure handling and tracking along the way. Drums from
-            <span className="font-semibold text-white"> £{drum?.priceUK ?? '—'}</span>.
+            <span className="font-semibold text-white"> £{cataloguePriceTiers(drum,'United Kingdom').length ? Math.min(...cataloguePriceTiers(drum,'United Kingdom').map(t=>t.unitPrice)) : '—'}</span>.
           </p>
 
           {/* CTAs */}

@@ -1,3 +1,4 @@
+import TransferCollection from './TransferCollection';
 import React, { useEffect, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { Alert } from "../lib/alerts";
@@ -49,7 +50,7 @@ export default function MissedCollections({compact=false,onOpen}: {compact?:bool
           {rows.length} collection(s) need rescheduling
         </Text>
       ) : null}
-      <Text style={{ color: colors.textMuted }}>Choose a new date, then add the shipment to a collection run on that date.</Text>
+      <Text style={{ color: colors.textMuted }}>Move an unfinished collection to a published date. Its group, period and draft driver run update together.</Text>
       <TextInput accessibilityLabel="Search missed collections" placeholder="Search reference, customer or route" value={query} onChangeText={setQuery} style={{padding:12,borderWidth:1,borderColor:colors.border,borderRadius:8}} />
       {!rows.length && !error && !loading ? <Text>No collections need rescheduling.</Text> : null}
       {rows.filter(r => JSON.stringify([r.customer_reference,r.tracking_number,r.sender,r.route_name]).toLowerCase().includes(query.toLowerCase())).map((r) => (
@@ -73,38 +74,7 @@ export default function MissedCollections({compact=false,onOpen}: {compact?:bool
             {r.failure_reason || "Not collected"}
             {r.failure_note ? ` — ${r.failure_note}` : ""}
           </Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Choose new collection date" disabled={busy} onPress={() => setCalendarFor(r.stop_id)} style={{padding:14,borderWidth:1,borderColor:colors.border,borderRadius:8}}>
-            <Text>{dates[r.stop_id] || 'Choose a new collection date'}</Text>
-          </Pressable>
-          {dates[r.stop_id] && rescheduleDateProblem(dates[r.stop_id],r.run_date) ? <Text style={{color:colors.danger}}>{rescheduleDateProblem(dates[r.stop_id],r.run_date)}</Text> : null}
-          <Pressable
-            disabled={busy || !!rescheduleDateProblem(dates[r.stop_id], r.run_date)}
-            style={{opacity: busy || rescheduleDateProblem(dates[r.stop_id],r.run_date) ? .45 : 1}}
-            onPress={async () => {
-              const problem = rescheduleDateProblem(dates[r.stop_id], r.run_date);
-              if (problem) { Alert.alert("Choose a date",problem); return; }
-              setBusy(true);
-              try {
-              const result = await supabase.rpc("admin_reschedule_collection", {
-                p_stop_id: r.stop_id,
-                p_date: dates[r.stop_id],
-              });
-              if (result.error)
-                Alert.alert("Could not reschedule", result.error.message);
-              else {
-                Alert.alert(
-                  "Collection rescheduled",
-                  "Add the customer to a collection run for the new date.",
-                );
-                await load();
-              }
-              } catch (e: any) { Alert.alert("Could not reschedule",e?.message || "Try again."); } finally { setBusy(false); }
-            }}
-          >
-            <Text style={{ fontWeight: "700", color: colors.primary }}>
-              RESCHEDULE COLLECTION
-            </Text>
-          </Pressable>
+          <TransferCollection stopId={r.stop_id} onSaved={()=>void load()} />
         </View>
       ))}
       {calendarFor ? <CalendarModal key={calendarFor} visible initial={dates[calendarFor]} onClose={() => setCalendarFor(null)} onSelect={date => { setDates(current => ({...current,[calendarFor]:date})); setCalendarFor(null); }} /> : null}

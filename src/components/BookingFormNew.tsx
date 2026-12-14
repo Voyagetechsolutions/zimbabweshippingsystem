@@ -1,3 +1,4 @@
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 import React, { useState, useEffect } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
@@ -93,7 +94,7 @@ interface BookingFormNewProps {
 const BookingFormNew: React.FC<BookingFormNewProps> = ({ onSubmitComplete, onRequestCustomQuote }) => {
   const {config:business}=useBusinessConfiguration();
   const ukPrice=(id:string)=>Number(business.catalogue.find((item)=>item.id===id)?.priceUK)||0;
-  const drumPrice=ukPrice('plastic_drum');
+  const getDrumPrice=(qty:number)=>catalogueUnitPrice(business.catalogue.find(item=>item.id==='plastic_drum'),'United Kingdom',qty) ?? 0;
   const sealPrice=ukPrice('seal');
   const [isLoading, setIsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<string>('sender');
@@ -188,10 +189,10 @@ const BookingFormNew: React.FC<BookingFormNewProps> = ({ onSubmitComplete, onReq
         
         if (values.paymentOption === 'standard') {
           // Standard payment prices
-          basePrice = qty * drumPrice;
+          basePrice = qty * getDrumPrice(qty);
         } else {
           // Pay later prices
-          basePrice = qty * drumPrice;
+          basePrice = qty * getDrumPrice(qty);
         }
       }
       
@@ -291,9 +292,9 @@ const BookingFormNew: React.FC<BookingFormNewProps> = ({ onSubmitComplete, onReq
     if (values.includeDrums) {
       const qty = parseInt(values.drumQuantity || '1');
       if (values.paymentOption === 'standard') {
-        total += qty * drumPrice;
+        total += qty * getDrumPrice(qty);
       } else {
-        total += qty * drumPrice;
+        total += qty * getDrumPrice(qty);
       }
       
       // Add metal seal cost
@@ -834,8 +835,8 @@ const BookingFormNew: React.FC<BookingFormNewProps> = ({ onSubmitComplete, onReq
                   {form.watch('includeDrums') && (
                     <div className="space-y-2">
                       <div className="flex justify-between">
-                        <span>Drums ({form.watch('drumQuantity') || '1'} × £{drumPrice})</span>
-                        <span>£{parseInt(form.watch('drumQuantity') || '1') * drumPrice}</span>
+                        <span>Drums ({form.watch('drumQuantity') || '1'} × £{getDrumPrice(parseInt(form.watch('drumQuantity') || '1'))})</span>
+                        <span>£{parseInt(form.watch('drumQuantity') || '1') * getDrumPrice(parseInt(form.watch('drumQuantity') || '1'))}</span>
                       </div>
                       
                       {form.watch('wantMetalSeal') && (

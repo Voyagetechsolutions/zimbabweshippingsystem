@@ -82,9 +82,9 @@ describe('multiStopGoogleMapsUrl', () => {
     expect(url.searchParams.get('origin')).toBeNull();
   });
 
-  it('skips stops with no location instead of failing outright', () => {
+  it('does not silently skip a collection with no destination', () => {
     const result = multiStopGoogleMapsUrl(null, [{ address: '' }, ...stops]);
-    expect(result!.covered).toBe(3);
+    expect(result).toBeNull();
   });
 
   it('returns null when no stop can be located', () => {

@@ -1,5 +1,6 @@
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 import { doorDeliveryFee } from '@/utils/bookingRules';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import TabHeader from '@/components/admin/TabHeader';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,11 +17,9 @@ import {
 } from '@/components/ui/select';
 import {
   Package,
-  Truck,
   User,
   MapPin,
   CreditCard,
-  CalendarClock,
   CheckCircle2,
   AlertCircle,
   Info,
@@ -33,14 +32,13 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import { useAdminCountry } from '@/contexts/AdminCountryContext';
-import { getRouteForPostalCode, irelandCities, initializeRouteCache } from '@/utils/postalCodeUtils';
-import {
-  fetchCollectionOffer,
-  reconcileChoice,
-  EMPTY_OFFER,
-  type CollectionOffer,
-} from '@/utils/collectionOptions';
+import { irelandCities } from '@/utils/postalCodeUtils';
+import { collectionSelectionChanged, useBookingCollections, validPickupPostcode } from '@/utils/bookingCollections';
+import CollectionChoice from '@/components/booking/CollectionChoice';
 import { useBusinessConfiguration } from '@/hooks/useBusinessConfiguration';
+
+const loadBookingCollections = (country: string, postcode: string, city: string) =>
+  (supabase.rpc as any)('booking_collection_options', { p_country: country, p_postcode: postcode, p_city: city });
 
 interface FormData {
   // Sender Details
@@ -81,19 +79,15 @@ const ManualBookingTab: React.FC = () => {
   const {config:business,loading:businessLoading,error:businessError}=useBusinessConfiguration();
   const { toast } = useToast();
   const { selectedCountry } = useAdminCountry();
+  const currency = selectedCountry === 'Ireland' ? 'EUR' : 'GBP';
+  const currencySymbol = currency === 'EUR' ? '€' : '£';
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [collectionRoute, setCollectionRoute] = useState<string | null>(null);
-  // Every collection this route still has open, and which one was picked.
-  // `collectionDate` stays the single string the booking payload has always used.
-  const [collectionOffer, setCollectionOffer] = useState<CollectionOffer>(EMPTY_OFFER);
-  const [chosenDateId, setChosenDateId] = useState<string | null>(null);
-  const [loadingSchedule, setLoadingSchedule] = useState(false);
-  const chosenCollection = reconcileChoice(collectionOffer.options, chosenDateId);
-  const collectionDate = chosenCollection?.label ?? null;
+  const requestRef = useRef<string>();
+  const saving = useRef(false);
   const [bookingSuccess, setBookingSuccess] = useState(false);
   const [trackingNumber, setTrackingNumber] = useState('');
   const cataloguePrice=(id:string)=>{const item=business.catalogue.find((row)=>row.id===id);return Number(selectedCountry==='Ireland'?item?.priceIE:item?.priceUK)||0;};
-  const getDrumPrice=(_quantity:number)=>cataloguePrice('plastic_drum');
+  const getDrumPrice=(quantity:number)=>catalogueUnitPrice(business.catalogue.find(row=>row.id==='plastic_drum'),selectedCountry,quantity) ?? 0;
   const sealPrice=cataloguePrice('seal');
 
 
@@ -128,53 +122,10 @@ const ManualBookingTab: React.FC = () => {
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 
-  /**
-   * Which route covers this address, and which of its collections are open.
-   *
-   * One RPC in place of three chained `.single()` queries guessing at the
-   * " ROUTE" suffix. `.single()` errors on anything but exactly one row, so
-   * that shape could only ever surface a single date — the same reason a
-   * customer taking a phone booking could not be offered next month's van.
-   */
-  const fetchCollectionSchedule = async (postcodeOrCity: string) => {
-    if (!postcodeOrCity || postcodeOrCity.length < 2) {
-      setCollectionRoute(null);
-      setCollectionOffer(EMPTY_OFFER);
-      return;
-    }
-
-    const isIreland = selectedCountry === 'Ireland';
-
-    setLoadingSchedule(true);
-    try {
-      await initializeRouteCache();
-      const route = getRouteForPostalCode(formData.pickupPostcode, selectedCountry, formData.pickupCity);
-
-      if (!route) {
-        setCollectionRoute(null);
-        setCollectionOffer(EMPTY_OFFER);
-        return;
-      }
-
-      const offer = await fetchCollectionOffer(route);
-      setCollectionRoute(offer.route || route);
-      setCollectionOffer(offer);
-      setChosenDateId((prev) => (offer.options.some((o) => o.id === prev) ? prev : null));
-    } catch (error) {
-      console.error('Could not load the collection dates for this address:', error);
-      setCollectionOffer(EMPTY_OFFER);
-    } finally {
-      setLoadingSchedule(false);
-    }
-  };
-
-  // Initialize route cache on component mount
-  useEffect(() => {
-    initializeRouteCache();
-  }, []);
-
-  // City/address edits never select a different route.
-  useEffect(() => { fetchCollectionSchedule(selectedCountry === 'Ireland' ? formData.pickupCity : formData.pickupPostcode); }, [formData.pickupPostcode, formData.pickupCity, selectedCountry]);
+  const collection = useBookingCollections(loadBookingCollections, selectedCountry, formData.pickupPostcode, formData.pickupCity);
+  const chosenCollection = collection.date;
+  const collectionRoute = collection.route?.name ?? null;
+  const collectionDate = chosenCollection?.label ?? null;
 
   const calculateBaseTotal = () => {
     let total = 0;
@@ -227,14 +178,16 @@ const ManualBookingTab: React.FC = () => {
       adminNotes: '',
       bookingSource: 'WhatsApp',
     });
-    setCollectionRoute(null);
-    setCollectionOffer(EMPTY_OFFER);
-    setChosenDateId(null);
     setBookingSuccess(false);
     setTrackingNumber('');
   };
 
   const handleSubmit = async () => {
+    if (saving.current || collection.loading || collection.failed) return;
+    if (!validPickupPostcode(formData.pickupPostcode, selectedCountry)) {
+      toast({ title: 'Pickup postcode required', description: 'Enter the complete postcode or Eircode for the pickup address.', variant: 'destructive' });
+      return;
+    }
     // Validation
     if (!formData.senderFirstName || !formData.senderLastName || !formData.senderPhone) {
       toast({
@@ -254,7 +207,7 @@ const ManualBookingTab: React.FC = () => {
       return;
     }
 
-    if (!formData.receiverName || !formData.receiverPhone || !formData.deliveryCity) {
+    if (!formData.receiverName.trim() || !formData.receiverPhone.trim() || !formData.deliveryAddress.trim() || !formData.deliveryCity.trim()) {
       toast({
         title: 'Missing Information',
         description: 'Please fill in receiver details.',
@@ -272,12 +225,14 @@ const ManualBookingTab: React.FC = () => {
       return;
     }
 
+    saving.current = true;
     setIsSubmitting(true);
 
     try {
-      const timestamp = Date.now().toString();
-      const newTrackingNumber = `ZSN${timestamp.slice(-8)}`;
-      const receiptNumber = `RCP-${timestamp.slice(-10)}`;
+      const reference = requestRef.current ?? crypto.randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase();
+      requestRef.current = reference;
+      const newTrackingNumber = `ZSN${reference}`;
+      const receiptNumber = `RCP-${reference}`;
       const finalAmount = calculateFinalTotal();
 
       const shipmentMetadata = {
@@ -328,7 +283,7 @@ const ManualBookingTab: React.FC = () => {
         },
         collection: {
           route: collectionRoute,
-          date: collectionDate,
+          date: chosenCollection?.date ?? null,
           dateId: chosenCollection?.id ?? null,
           periodId: chosenCollection?.periodId ?? null,
           period: chosenCollection?.period ?? null,
@@ -341,52 +296,35 @@ const ManualBookingTab: React.FC = () => {
         }
       };
 
-      // Create shipment
-      const { data: shipmentData, error: shipmentError } = await supabase
-        .from('shipments')
-        .insert({
+      const { data, error } = await (supabase.rpc as any)('create_staff_booking', {
+        p_booking: {
           tracking_number: newTrackingNumber,
-          user_id: null,
+          collection_schedule_id: chosenCollection ? collection.route?.id : null,
           origin: `${formData.pickupCity}, ${selectedCountry}`,
           destination: `${formData.deliveryCity}, Zimbabwe`,
-          status: 'pending',
+          status: 'Booking Confirmed',
           metadata: shipmentMetadata,
-          can_modify: true,
-          can_cancel: true
-        })
-        .select()
-        .single();
-
-      if (shipmentError) throw shipmentError;
-
-      // Create payment record
-      await supabase
-        .from('payments')
-        .insert({
-          shipment_id: shipmentData.id,
-          user_id: null,
+        },
+        p_payment: {
           amount: finalAmount,
-          currency: 'GBP',
+          currency,
           payment_method: formData.paymentMethod,
-          payment_status: 'pending',
-          transaction_id: `TXN-${timestamp.slice(-8)}`
-        });
-
-      // Create receipt
-      await supabase
-        .from('receipts')
-        .insert({
-          shipment_id: shipmentData.id,
+          transaction_id: `TXN-${reference}`,
+        },
+        p_receipt: {
           receipt_number: receiptNumber,
           sender_details: shipmentMetadata.sender,
           recipient_details: shipmentMetadata.recipient,
           shipment_details: shipmentMetadata.items,
           payment_info: shipmentMetadata.pricing,
           collection_info: shipmentMetadata.collection,
-          status: 'pending'
-        });
+        },
+      });
+      if (error) throw error;
+      if (!data?.shipmentId) throw new Error('The server did not return a booking confirmation.');
+      requestRef.current = undefined;
 
-      setTrackingNumber(newTrackingNumber);
+      setTrackingNumber(data.trackingNumber);
       setBookingSuccess(true);
 
       toast({
@@ -395,6 +333,7 @@ const ManualBookingTab: React.FC = () => {
       });
 
     } catch (error: any) {
+      if (collectionSelectionChanged(error?.message ?? '')) collection.reload();
       console.error('Error creating booking:', error);
       toast({
         title: 'Booking Failed',
@@ -402,6 +341,7 @@ const ManualBookingTab: React.FC = () => {
         variant: 'destructive',
       });
     } finally {
+      saving.current = false;
       setIsSubmitting(false);
     }
   };
@@ -425,7 +365,7 @@ const ManualBookingTab: React.FC = () => {
               <p><strong>Phone:</strong> {formData.senderPhone}</p>
               <p><strong>Route:</strong> {collectionRoute || 'Not assigned'}</p>
               <p><strong>Collection Date:</strong> {collectionDate || 'To be confirmed'}</p>
-              <p><strong>Total:</strong> £{calculateFinalTotal().toFixed(2)}</p>
+              <p><strong>Total:</strong> {currencySymbol}{calculateFinalTotal().toFixed(2)}</p>
             </div>
             <Button onClick={resetForm} className="mt-4">
               Create Another Booking
@@ -557,7 +497,7 @@ const ManualBookingTab: React.FC = () => {
                       <option key={item.city} value={item.city} />
                     ))}
                   </datalist>
-                  <Label htmlFor="postcode" className="block mt-3">Postal code / Eircode</Label>
+                  <Label htmlFor="postcode" className="block mt-3">Postal code / Eircode *</Label>
                   <Input id="postcode" value={formData.pickupPostcode} placeholder="D01 F2P8 or BT1 1AA" onChange={(e) => updateField('pickupPostcode', e.target.value)} />
                 </div>
               ) : (
@@ -583,56 +523,7 @@ const ManualBookingTab: React.FC = () => {
                 </div>
               )}
 
-              {!loadingSchedule && !collectionRoute && formData.pickupPostcode.trim() && <p role="status" className="text-sm text-amber-800">Collection route needs confirmation. No route is mapped to this postal code.</p>}
-              {/* Collection Info */}
-              {collectionRoute && (
-                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
-                  <div className="flex items-center gap-2 text-emerald-800">
-                    <Truck className="h-4 w-4" />
-                    <span className="font-medium">{collectionRoute}</span>
-                  </div>
-                  {/* More than one consignment is normally open, so staff
-                      taking a phone booking get the same choice the customer
-                      gets on the website. */}
-                  {loadingSchedule ? (
-                    <div className="flex items-center gap-2 text-emerald-700 mt-1">
-                      <CalendarClock className="h-4 w-4" />
-                      <span>Loading...</span>
-                    </div>
-                  ) : collectionOffer.options.length === 0 ? (
-                    <div className="flex items-center gap-2 text-amber-800 mt-1">
-                      <CalendarClock className="h-4 w-4" />
-                      <span>No collection date published for this route yet</span>
-                    </div>
-                  ) : (
-                    <div className="mt-2 space-y-1.5">
-                      {collectionOffer.options.map((option) => {
-                        const selected = chosenCollection?.id === option.id;
-                        return (
-                          <label
-                            key={option.id}
-                            className={`flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm cursor-pointer ${
-                              selected
-                                ? 'border-emerald-500 bg-white font-medium text-emerald-900'
-                                : 'border-emerald-200 text-emerald-800 hover:border-emerald-400'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="manualCollectionDate"
-                              className="accent-emerald-600"
-                              checked={selected}
-                              onChange={() => setChosenDateId(option.id)}
-                            />
-                            <span>{option.label}</span>
-                            <span className="ml-auto text-xs opacity-70">{option.period}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
+              <CollectionChoice selection={collection} />
             </CardContent>
           </Card>
 
@@ -737,7 +628,7 @@ const ManualBookingTab: React.FC = () => {
                   onChange={(e) => updateField('drumQuantity', parseInt(e.target.value) || 0)}
                 />
                 <p className="text-xs text-gray-500 mt-1">
-                  Price: £{getDrumPrice(formData.drumQuantity)} per drum
+                  Price: {currencySymbol}{getDrumPrice(formData.drumQuantity)} per drum
                   {formData.drumQuantity >= 5 && ' (bulk discount)'}
                 </p>
               </div>
@@ -779,7 +670,7 @@ const ManualBookingTab: React.FC = () => {
                       </div>
                       <div className="flex items-center space-x-2">
                         <RadioGroupItem value="need" id="mb-sealNeed" />
-                        <Label htmlFor="mb-sealNeed" className="text-sm cursor-pointer">Supply seals (+£{sealPrice} each)</Label>
+                        <Label htmlFor="mb-sealNeed" className="text-sm cursor-pointer">Supply seals (+{currencySymbol}{sealPrice} each)</Label>
                       </div>
                     </RadioGroup>
 
@@ -837,7 +728,7 @@ const ManualBookingTab: React.FC = () => {
                   className="h-4 w-4"
                 />
                 <Label htmlFor="doorToDoor" className="text-sm">
-                  Door-to-Door Delivery in Zimbabwe (+£{DOOR_TO_DOOR_PRICE})
+                  Door-to-Door Delivery in Zimbabwe (+{currencySymbol}{DOOR_TO_DOOR_PRICE})
                 </Label>
               </div>
             </CardContent>
@@ -882,13 +773,13 @@ const ManualBookingTab: React.FC = () => {
               {/* Price Summary */}
               <div className="bg-gray-50 rounded-lg p-4 space-y-2">
                 <div className="flex justify-between text-sm">
-                  <span>Drums ({formData.drumQuantity} x £{getDrumPrice(formData.drumQuantity)})</span>
-                  <span>£{(formData.drumQuantity * getDrumPrice(formData.drumQuantity)).toFixed(2)}</span>
+                  <span>Drums ({formData.drumQuantity} x {currencySymbol}{getDrumPrice(formData.drumQuantity)})</span>
+                  <span>{currencySymbol}{(formData.drumQuantity * getDrumPrice(formData.drumQuantity)).toFixed(2)}</span>
                 </div>
                 {formData.wantMetalSeal && formData.sealOption === 'need' && formData.sealQuantity > 0 && (
                   <div className="flex justify-between text-sm">
-                    <span>Metal Seal ({formData.sealQuantity} x £{sealPrice})</span>
-                    <span>£{(formData.sealQuantity * sealPrice).toFixed(2)}</span>
+                    <span>Metal Seal ({formData.sealQuantity} x {currencySymbol}{sealPrice})</span>
+                    <span>{currencySymbol}{(formData.sealQuantity * sealPrice).toFixed(2)}</span>
                   </div>
                 )}
                 {formData.wantMetalSeal && formData.sealOption === 'have' && (
@@ -900,19 +791,19 @@ const ManualBookingTab: React.FC = () => {
                 {formData.doorToDoor && (
                   <div className="flex justify-between text-sm">
                     <span>Door-to-Door Delivery</span>
-                    <span>£{DOOR_TO_DOOR_PRICE.toFixed(2)}</span>
+                    <span>{currencySymbol}{DOOR_TO_DOOR_PRICE.toFixed(2)}</span>
                   </div>
                 )}
 
                 {formData.paymentMethod === 'payOnArrival' && (
                   <div className="flex justify-between text-sm text-orange-600">
                     <span>Pay on Arrival Premium ({business.fees.payOnArrivalPremiumPercent}%)</span>
-                    <span>+£{(calculateBaseTotal() * business.fees.payOnArrivalPremiumPercent / 100).toFixed(2)}</span>
+                    <span>+{currencySymbol}{(calculateBaseTotal() * business.fees.payOnArrivalPremiumPercent / 100).toFixed(2)}</span>
                   </div>
                 )}
                 <div className="flex justify-between font-bold text-lg pt-2 border-t">
                   <span>Total</span>
-                  <span>£{calculateFinalTotal().toFixed(2)}</span>
+                  <span>{currencySymbol}{calculateFinalTotal().toFixed(2)}</span>
                 </div>
               </div>
             </CardContent>
@@ -962,7 +853,7 @@ const ManualBookingTab: React.FC = () => {
           {/* Submit Button */}
           <Button
             onClick={handleSubmit}
-            disabled={isSubmitting}
+            disabled={collection.loading || collection.failed || isSubmitting}
             className="w-full h-11 text-sm bg-emerald-600 hover:bg-emerald-700"
           >
             {isSubmitting ? (

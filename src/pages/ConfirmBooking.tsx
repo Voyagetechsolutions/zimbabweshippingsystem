@@ -1,3 +1,4 @@
+import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 
 import React, { useEffect, useRef } from 'react';
 import { useLocation, Link } from 'react-router-dom';
@@ -22,7 +23,6 @@ const ConfirmBooking = () => {
   const bookingSummaryRef = useRef(null);
   const { config: business } = useBusinessConfiguration();
   const sealPrice = business.catalogue.find((item) => item.id === 'seal')?.priceUK ?? 0;
-  const drumPrice = business.catalogue.find((item) => item.id === 'plastic_drum')?.priceUK ?? 0;
 
   useEffect(() => {
     // Set the page title
@@ -112,7 +112,8 @@ const ConfirmBooking = () => {
     
     const drumQuantity = parseInt(data.shipmentDetails?.quantity || data.drumQuantity || '1');
     
-    return drumQuantity * drumPrice;
+    const savedUnit = data.items?.drums?.pricePerDrum ?? data.metadata?.items?.drums?.pricePerDrum;
+    return drumQuantity * (savedUnit ?? catalogueUnitPrice(business.catalogue.find(item=>item.id==='plastic_drum'),data.pickupCountry||data.senderDetails?.country||'United Kingdom',drumQuantity) ?? 0);
   }
 
   // Payment method information
