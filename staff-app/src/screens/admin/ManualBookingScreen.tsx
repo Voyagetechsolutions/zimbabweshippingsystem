@@ -1,9 +1,10 @@
 import { collectionSelectionChanged, useBookingCollections, validPickupPostcode } from '../../../../src/utils/bookingCollections';
 import CollectionChoice from '../../components/CollectionChoice';
 import { catalogueUnitPrice } from '../../../../src/utils/cataloguePricing';
+import { LEGAL_VERSION, PUBLIC_WEBSITE } from '../../../../src/utils/serviceAccess';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAdminRegion } from '../../context/AdminRegionContext';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, Switch } from 'react-native';
+import { Linking, View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, Switch } from 'react-native';
 // Alert via lib/alerts: identical to the native dialog for three buttons or
 // fewer, but visible on web and scrollable when Android would drop the rest.
 import { Alert } from '../../lib/alerts';
@@ -47,6 +48,7 @@ export default function ManualBookingScreen() {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
+  const [legalConfirmed, setLegalConfirmed] = useState(false);
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
@@ -191,6 +193,7 @@ export default function ManualBookingScreen() {
       };
       const selectedCollection = collection.date;
       const metadata = {
+        ...(legalConfirmed && { legalAcknowledgement: { version: LEGAL_VERSION, terms: true, privacy: true } }),
         sender, recipient,
         collection: {
           route: collection.route?.name ?? null,
@@ -294,6 +297,7 @@ export default function ManualBookingScreen() {
         } },
       ]);
       // Reset the items but keep the form usable for another booking.
+      setLegalConfirmed(false);
       setDrums('0'); setTrunks('0'); setOtherItems([]); setWantSeal(false);
     } catch (e: any) {
       if (collectionSelectionChanged(e?.message ?? '')) collection.reload();
@@ -405,6 +409,11 @@ export default function ManualBookingScreen() {
         <Row k="Total" v={`${symbol}${totals.final.toFixed(2)}`} bold />
       </View>
 
+      <Text accessibilityRole="link" style={{ color: colors.primary }} onPress={() => void Linking.openURL(`${PUBLIC_WEBSITE}/terms-and-conditions`)}>Terms and Conditions</Text>
+      <Text accessibilityRole="link" style={{ color: colors.primary }} onPress={() => void Linking.openURL(`${PUBLIC_WEBSITE}/privacy-policy`)}>Privacy Notice</Text>
+      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: legalConfirmed }} onPress={() => setLegalConfirmed(value => !value)}>
+        <Text style={{ color: colors.text }}>{legalConfirmed ? '✓ ' : '☐ '}Customer accepted the Terms and acknowledged the Privacy Notice for this booking</Text>
+      </Pressable>
       <Pressable style={[styles.submit, busy && { opacity: 0.6 }]} onPress={submit} disabled={busy || collection.loading || collection.failed}>
         {busy ? <ActivityIndicator color={colors.white} /> : <Text style={styles.submitText}>Create Booking</Text>}
       </Pressable>

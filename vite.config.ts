@@ -1,3 +1,4 @@
+import { staticShippingPages } from "./scripts/staticShippingPages";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
@@ -11,6 +12,7 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(),
+    staticShippingPages(),
     mode === 'development' &&
     componentTagger(),
   ].filter(Boolean),

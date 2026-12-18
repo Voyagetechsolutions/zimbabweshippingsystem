@@ -8,6 +8,21 @@ const key=(user:string,stop:string)=>`driver-collection-pending:${user}:${stop}`
 export type CollectionCompletion={detailsConfirmed:boolean;notes:string|null};
 export type CollectionSubmission={id:string;invoice:Record<string,unknown>;completion?:CollectionCompletion;collectedAt?:string;state?:'pending'|'failed';attempts?:number;lastError?:string;nextAttemptAt?:number};
 export const pendingCollection=(user:string,stop:string)=>readCollectionJSON<CollectionSubmission>(user,key(user,stop));
+const loyaltyKey = (user: string, stop: string) => `driver-loyalty-pending:${user}:${stop}`;
+export const pendingLoyalty = (user: string, stop: string) => readCollectionJSON<{ code: string }>(user, loyaltyKey(user, stop));
+export const clearPendingLoyalty = (user: string, stop: string) => removeCollectionRecord(loyaltyKey(user, stop));
+export function savePendingLoyalty(user: string, stop: string, code: string) {
+  if (!/^zs-loyalty:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(code)) throw new Error('Scan a Zimbabwe Shipping loyalty card.');
+  return writeCollectionJSON(user, loyaltyKey(user, stop), { code });
+}
+export async function syncPendingLoyalty(user: string, stop: string) {
+  const pending = await pendingLoyalty(user, stop);
+  if (!pending) return null;
+  const { data, error } = await supabase.rpc('loyalty_scan', { p_stop_id: stop, p_code: pending.code });
+  if (error) throw error;
+  await clearPendingLoyalty(user, stop);
+  return data;
+}
 const receiptId=(value:unknown)=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 async function sendCollection(user:string,stop:string,invoice:Record<string,unknown>,retry=false,completion?:CollectionCompletion){
   let pending=await pendingCollection(user,stop);
@@ -24,6 +39,7 @@ async function sendCollection(user:string,stop:string,invoice:Record<string,unkn
   try{
     const session=await supabase.auth.getSession();
     if(session.data.session?.user.id!==user)throw new Error('Sign in as the driver who owns this pending collection before retrying.');
+    if (request.completion) await syncPendingLoyalty(user, stop);
     const {data,error}=await supabase.rpc('submit_driver_collection_v2',{
       p_stop_id:stop,p_submission_id:request.id,p_invoice:request.collectedAt?{...request.invoice,deviceCollectedAt:request.collectedAt}:request.invoice,p_complete:Boolean(request.completion),
       p_details_confirmed:request.completion?.detailsConfirmed||false,p_notes:request.completion?.notes||null,

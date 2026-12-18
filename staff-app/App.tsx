@@ -13,6 +13,9 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 
+import { supabase as maintenanceDb } from './src/lib/supabase';
+import { useMaintenance } from '../src/utils/serviceAccess';
+import { MaintenanceScreen, useMaintenanceForeground } from '../src/utils/MaintenanceScreen';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { AdminRegionContext } from './src/context/AdminRegionContext';
 import { ViewRoleProvider, useViewRole } from './src/context/ViewRoleContext';
@@ -190,7 +193,17 @@ function NotAuthorized() {
   );
 }
 
+const readMaintenance = () => maintenanceDb.rpc('maintenance_status');
 function Root() {
+  const { session, signIn, signOut } = useAuth();
+  const maintenance = useMaintenance(readMaintenance, session?.user.id ?? null);
+  useMaintenanceForeground(maintenance.refresh);
+  if (maintenance.blocked && maintenance.state) return <MaintenanceScreen status={maintenance.state} refresh={maintenance.refresh}
+    signIn={signIn} signOut={session ? signOut : undefined} />;
+  return <OperationalRoot />;
+}
+
+function OperationalRoot() {
   const collectionSession=useAuth().session;
   useEffect(()=>{
     const user=collectionSession?.user.id;if(!user)return;let stopped=false,running=false;

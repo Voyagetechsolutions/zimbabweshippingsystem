@@ -113,7 +113,7 @@ export default function HomeScreen() {
     { label: 'Get a\nQuote', icon: 'pricetag' as const, onPress: () => navigation.navigate('Quote') },
     { label: 'Book\nShipment', icon: 'cube' as const, onPress: () => navigation.navigate('Book', { freshToken: Date.now() }) },
     { label: 'Track\nShipment', icon: 'locate' as const, onPress: () => navigation.navigate('Tabs', { screen: 'Shipments' }) },
-    { label: 'Ask\nZimmy', icon: 'chatbubbles' as const, onPress: () => navigation.navigate('Tabs', { screen: 'Zimmy' }) },
+    { label: 'Loyalty\nProgram', icon: 'gift-outline' as const, onPress: () => navigation.navigate('Loyalty') },
     { label: 'Returning\nResident', icon: 'home' as const, onPress: () => navigation.navigate('Quote', { type: 'returning_resident' }) },
   ];
 

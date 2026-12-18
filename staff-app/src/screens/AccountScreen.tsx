@@ -96,6 +96,7 @@ export default function AccountScreen() {
             <Text style={styles.switchText}>Switch dashboard</Text>
           </Pressable>
         ) : null}
+        <Pressable accessibilityRole="link" style={styles.signOut} onPress={() => void Linking.openURL('https://endonai.com')}><Text style={styles.signOutText}>Made by endonai</Text></Pressable>
         <Pressable style={styles.signOut} onPress={signOut}><Text style={styles.signOutText}>Sign Out</Text></Pressable>
       </ScrollView>
       <Modal visible={switching} transparent animationType="fade" onRequestClose={() => setSwitching(false)}>

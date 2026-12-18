@@ -6,12 +6,21 @@ vi.mock('./collectionCipher',async(importOriginal)=>{
  const original=await importOriginal<typeof import('./collectionCipher')>();const {webcrypto}=await import('node:crypto');vi.stubGlobal('crypto',webcrypto);const keys=new Map<string,CryptoKey>();
  return {...original,...original.createCollectionCipher(async(user,create)=>{if(!keys.has(user)){if(!create)throw Error('Missing key');keys.set(user,await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']));}return keys.get(user)!;})};
 });
-import {submitCollection,pendingCollection,retryPendingCollections,pauseCollectionRetry,archiveRejectedCollection} from './collectionSubmission';
+import {submitCollection,pendingCollection,retryPendingCollections,pauseCollectionRetry,archiveRejectedCollection,savePendingLoyalty} from './collectionSubmission';
 import {writeCollectionJSON,readCollectionJSON} from './collectionStorage';
 const receipt='11111111-1111-4111-8111-111111111111',completion='22222222-2222-4222-8222-222222222222';
 const success={data:{receiptId:receipt,completionReceiptId:completion},error:null};
 const mainCalls=()=>mocks.rpc.mock.calls.filter(x=>x[0]==='submit_driver_collection_v2');
 describe('encrypted collection submission recovery',()=>{
+ it('syncs an encrypted offline loyalty scan before accepting a collection receipt',async()=>{
+  const code='zs-loyalty:ae38ead8-a523-497e-928e-0b06d0d07f5a';
+  await savePendingLoyalty('driver','stop',code);
+  expect(mocks.values.get('driver-loyalty-pending:driver:stop')).not.toContain(code);
+  mocks.answers=[{data:{scanned:true},error:null},success];
+  await submitCollection('driver','stop',{amountPaid:90},false,{detailsConfirmed:true,notes:null});
+  expect(mocks.rpc.mock.calls.slice(0,2).map(([name])=>name)).toEqual(['loyalty_scan','submit_driver_collection_v2']);
+  expect(mocks.values.has('driver-loyalty-pending:driver:stop')).toBe(false);
+ });
  it('preserves rejected payment evidence before allowing review of the current invoice',async()=>{
   mocks.answers=[{error:{code:'P0001',message:'Office changed invoice'}}];
   await expect(submitCollection('driver','stop',{amountPaid:250})).rejects.toBeTruthy();

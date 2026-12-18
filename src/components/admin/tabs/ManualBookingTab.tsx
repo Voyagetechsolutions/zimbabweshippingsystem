@@ -1,3 +1,4 @@
+import { LEGAL_VERSION } from '@/utils/serviceAccess';
 import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 import { doorDeliveryFee } from '@/utils/bookingRules';
 import React, { useState, useRef } from 'react';
@@ -82,6 +83,7 @@ const ManualBookingTab: React.FC = () => {
   const currency = selectedCountry === 'Ireland' ? 'EUR' : 'GBP';
   const currencySymbol = currency === 'EUR' ? '€' : '£';
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [legalConfirmed, setLegalConfirmed] = useState(false);
   const requestRef = useRef<string>();
   const saving = useRef(false);
   const [bookingSuccess, setBookingSuccess] = useState(false);
@@ -178,6 +180,7 @@ const ManualBookingTab: React.FC = () => {
       adminNotes: '',
       bookingSource: 'WhatsApp',
     });
+    setLegalConfirmed(false);
     setBookingSuccess(false);
     setTrackingNumber('');
   };
@@ -236,6 +239,7 @@ const ManualBookingTab: React.FC = () => {
       const finalAmount = calculateFinalTotal();
 
       const shipmentMetadata = {
+        ...(legalConfirmed && { legalAcknowledgement: { version: LEGAL_VERSION, terms: true, privacy: true } }),
         sender: {
           firstName: formData.senderFirstName,
           lastName: formData.senderLastName,
@@ -851,6 +855,7 @@ const ManualBookingTab: React.FC = () => {
           </Card>
 
           {/* Submit Button */}
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={legalConfirmed} onChange={event => setLegalConfirmed(event.target.checked)} /><span>Customer accepted the <a href="/terms-and-conditions" target="_blank" rel="noreferrer" className="underline">Terms</a> and acknowledged the <a href="/privacy-policy" target="_blank" rel="noreferrer" className="underline">Privacy Notice</a> for this booking</span></label>
           <Button
             onClick={handleSubmit}
             disabled={collection.loading || collection.failed || isSubmitting}

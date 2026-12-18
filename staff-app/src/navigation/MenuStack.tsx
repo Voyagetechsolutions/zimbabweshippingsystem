@@ -4,6 +4,7 @@ import CollectionReconciliationScreen from '../screens/admin/CollectionReconcili
 import PaymentProofsScreen from '../screens/admin/PaymentProofsScreen';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import LoyaltyAdminScreen from '../screens/admin/LoyaltyAdminScreen';
 import MenuScreen from '../screens/admin/MenuScreen';
 import ManualBookingScreen from '../screens/admin/ManualBookingScreen';
 import CustomersScreen from '../screens/admin/CustomersScreen';
@@ -53,6 +54,7 @@ export default function MenuStack() {
       <Stack.Screen name="CustomerActivity" component={CustomerActivityScreen} options={{ title: "Customer activity" }} />
       <Stack.Screen name="CompanyActivity" component={CompanyActivityScreen} options={{ title: 'Company activity' }} />
       <Stack.Screen name="ManualBooking" component={ManualBookingScreen} options={{ title: 'Manual Booking' }} />
+      <Stack.Screen name="LoyaltyAdmin" component={LoyaltyAdminScreen} options={{ title: 'Loyalty Program' }} />
       <Stack.Screen name="Customers" component={CustomersScreen} options={{ title: '' , headerShadowVisible: false }} />
       <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ title: 'Customer' }} />
       {/* Typed against ShipmentsStackParams, and identical in either stack. */}

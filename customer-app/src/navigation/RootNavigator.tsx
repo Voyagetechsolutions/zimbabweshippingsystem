@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ActivityIndicator, AppState, View, Text, Image, ImageBackground, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { colors } from '../theme';
+import LoyaltyScreen from '../screens/LoyaltyScreen';
 import HomeScreen from '../screens/HomeScreen';
 import ShipmentsScreen from '../screens/ShipmentsScreen';
 import ZimmyScreen from '../screens/ZimmyScreen';
@@ -118,6 +119,7 @@ export default function RootNavigator() {
     <NavigationContainer ref={navRef} onReady={()=>{if(startOnAuth.current){startOnAuth.current=false;navRef.navigate('Auth');}}} theme={{dark,colors:{primary:palette.green,background:palette.bg,card:palette.surface,text:palette.text,border:palette.border,notification:palette.red},fonts:{regular:{fontFamily:'System',fontWeight:'400'},medium:{fontFamily:'System',fontWeight:'500'},bold:{fontFamily:'System',fontWeight:'700'},heavy:{fontFamily:'System',fontWeight:'800'}}}}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         <Stack.Screen name="Tabs" component={Tabs} />
+        <Stack.Screen name="Loyalty" component={LoyaltyScreen} options={{ headerShown: true, title: 'Loyalty Program' }} />
         <Stack.Screen name="Book" component={BookScreen} />
         <Stack.Screen name="Tracking" component={TrackingScreen} />
         <Stack.Screen name="ShipmentDetail" component={ShipmentDetailScreen} />

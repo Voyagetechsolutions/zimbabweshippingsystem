@@ -14,7 +14,7 @@ const PrivacyPolicy = () => (
     <main className="container mx-auto px-4 py-10 min-h-screen">
       <article className="prose max-w-4xl mx-auto">
         <h1>Privacy Notice</h1>
-        <p><strong>Last updated: 23 August 2026</strong></p>
+        <p><strong>Last updated: 18 December 2026</strong></p>
         <p>
           This notice explains how the business trading as <strong>Zimbabwe Shipping Services</strong>
           ("we", "us") uses personal information through our websites, customer app, staff app,
@@ -45,6 +45,9 @@ const PrivacyPolicy = () => (
           <li><strong>Consent:</strong> for optional electronic marketing and permissions where consent is required. Consent can be withdrawn at any time without affecting earlier lawful processing.</li>
         </ul>
 
+        <h2>Loyalty Program and legal records</h2>
+        <p>If you join the optional Loyalty Program, we keep your account link, a randomly generated card identifier, shipment scan dates, confirmed collections, stamp totals, rewards and any associated refund reference. Drivers use the identifier to match your card to the shipment at collection. Authorised staff use the records to administer rewards, resolve disputes and reconcile payments. We use this information to run the programme you join and, where applicable, to prevent duplicate rewards and meet accounting obligations.</p>
+        <p>We record the version of the Terms you accept and the Privacy Notice you acknowledge, together with the date and channel. Registered customers share that record across the website and customer app. Guest acknowledgements are linked to the booking. Acknowledging this notice does not sign you up for marketing.</p>
         <h2>AI and WhatsApp</h2>
         <p>
           Zimmy is an AI assistant. It can answer enquiries, collect booking details, provide shipment
@@ -78,6 +81,8 @@ const PrivacyPolicy = () => (
 
         <h2>Retention</h2>
         <ul>
+          <li>loyalty membership and scan history: while your account is active, then reviewed for deletion when your account closes. Records needed to reconcile a reward or refund may be retained with the associated financial records;</li>
+          <li>terms and notice acknowledgements: retained as evidence of the account or booking for as long as needed for contract or legal claims;</li>
           <li>account and saved-address data: while the account is active, then deleted or anonymised following a valid request;</li>
           <li>shipment, invoice, payment and customs records: normally up to seven years after the relevant financial year, where required for tax, claims or legal records;</li>
           <li>support and WhatsApp conversations: normally 24 months after the matter closes;</li>

@@ -1,6 +1,7 @@
+import LoyaltyAdminScreen from './LoyaltyAdminScreen';
 import { randomUUID } from 'expo-crypto';
 import React, { useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
@@ -25,6 +26,7 @@ function Entry({ label, value, onChangeText, numeric, multiline }: { label: stri
 
 export default function AdminWorkspaceScreen({ role, openCompanyTools }: { role: WorkspaceRole; openCompanyTools?: () => void }) {
   const { signOut } = useAuth();
+  const [showLoyalty, setShowLoyalty] = useState(false);
   const w = useAdminWorkspace(role, workspaceRpc);
   const [group, setGroup] = useState<{ id: string; status: string; preview: GroupPreview } | null>(null);
   const [groupStatus, setGroupStatus] = useState(groupStatuses[0]);
@@ -56,13 +58,16 @@ export default function AdminWorkspaceScreen({ role, openCompanyTools }: { role:
   };
   const currency = selected?.region === 'Ireland' ? 'EUR' : 'GBP';
 
+  if (showLoyalty) return <LoyaltyAdminScreen close={() => setShowLoyalty(false)} />;
   return <SafeAreaView style={styles.safe}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={!w.data && !w.error} onRefresh={w.refresh} />}>
       <Text accessibilityRole="header" style={styles.heading}>{workspaceTitle(role)}</Text>
       <View style={styles.row}>
         {openCompanyTools && <Chip label="Company operations" onPress={openCompanyTools} />}
+        <Chip label="Loyalty Program" onPress={() => setShowLoyalty(true)} />
         <Chip label="Refresh" onPress={w.refresh} />
+        <Chip label="Made by endonai" onPress={() => void Linking.openURL('https://endonai.com')} />
         <Chip label="Sign out" onPress={() => void signOut()} />
       </View>
       {role === 'Company' && <View style={styles.row}>

@@ -14,7 +14,7 @@ const TermsAndConditions = () => (
     <main className="container mx-auto px-4 py-10 min-h-screen">
       <article className="prose max-w-4xl mx-auto">
         <h1>Terms and Conditions</h1>
-        <p><strong>Last updated: 23 August 2026</strong></p>
+        <p><strong>Last updated: 18 December 2026</strong></p>
         <p>
           These terms apply to collection and shipping services supplied by the business identified as
           the supplier on your booking confirmation or invoice, trading as Zimbabwe Shipping Services
@@ -87,7 +87,11 @@ const TermsAndConditions = () => (
           AI and WhatsApp. Operational booking messages are not marketing. Electronic marketing is sent
           only where permitted and includes a way to opt out.
         </p>
-        <h2>9. Changes to these terms</h2>
+        <h2>9. Loyalty Program</h2>
+        <p>Joining is optional and available to registered customers with a verified account. Show your loyalty card at collection. One stamp is recorded per shipment when your card is scanned for that shipment and the collection is confirmed. Duplicate scans, uncollected shipments and cancelled shipments do not earn stamps.</p>
+        <p>Five stamps unlock 20% off eligible shipping charges on the next qualifying scanned shipment. Pay the full amount in a single verified advance payment or in cash at collection. A deposit or instalment does not qualify. Taxes, duties, add-ons and other fees are excluded from the discount. The reward cannot be combined with referral credit or another promotion. If the next scanned shipment does not qualify, the reward is available for a later qualifying shipment. Your stamp count starts again when you use the reward.</p>
+        <p>If you already paid the full price in advance, we reconcile the discount with the original payment after collection. Contact Accounts with your shipment reference if you have a question about a reward, refund or missing stamp.</p>
+        <h2>10. Changes to these terms</h2>
         <p>
           The version accepted with a booking governs it. We may update terms for future bookings, but will
           not use a later version to remove existing rights or materially change an accepted service without

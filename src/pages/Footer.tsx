@@ -118,7 +118,8 @@ const Footer = () => {
         <div className="border-t border-gray-800 mt-12 pt-8">
           <div className="flex flex-col md:flex-row justify-between items-center">
             <p className="text-gray-400 text-sm">
-              © {new Date().getFullYear()} UK to Zimbabwe Shipping. All rights reserved.
+              © {new Date().getFullYear()} UK to Zimbabwe Shipping. All rights reserved.{' '}
+              <a href="https://endonai.com" target="_blank" rel="noopener noreferrer" className="underline">Made by endonai</a>
             </p>
             <div className="flex space-x-4 mt-4 md:mt-0">
               <Link to="/privacy-policy" className="text-gray-400 text-sm hover:text-white transition-colors">

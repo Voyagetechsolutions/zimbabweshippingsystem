@@ -18,6 +18,7 @@ export interface Shipment {
   collected_at?: string | null;
   collection_schedule_id?: string | null;
   collection_run_id?: string | null;
+  collection_period_id?: string | null;
   // Additional optional fields
   carrier?: string;
   weight?: number | string;

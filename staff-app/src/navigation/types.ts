@@ -92,6 +92,7 @@ export type RunsStackParams = {
 
 // Sections menu — mirrors the website admin sidebar.
 export type MenuStackParams = {
+  LoyaltyAdmin: undefined;
   CustomerActivity: undefined;
   CollectionReconciliation: undefined;
   MenuHome: undefined;

@@ -1,6 +1,6 @@
 
 import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SpeedInsights } from '@vercel/speed-insights/react';
 import { Toaster } from '@/components/ui/toaster';
@@ -10,6 +10,7 @@ import { ThemeProvider } from '@/contexts/ThemeContext';
 import { ShippingProvider } from '@/contexts/ShippingContext';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { RequireAuth, RequireAdmin, RedirectIfAuthenticated } from '@/components/RouteGuard';
+import WebsiteAccess from '@/components/WebsiteAccess';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import ScrollToTop from '@/components/ScrollToTop';
 import ScrollToTopButton from '@/components/ScrollToTopButton';
@@ -58,6 +59,9 @@ const Reports = lazy(() => import('@/pages/Reports'));
 const SuperAdminDashboard = lazy(() => import('@/pages/SuperAdminDashboard'));
 const SetStaffPassword = lazy(() => import('@/pages/SetStaffPassword'));
 
+const ShippingLanding = lazy(() => import('@/pages/ShippingLanding'));
+const LoyaltyAdmin = lazy(() => import('@/pages/LoyaltyAdmin'));
+
 const queryClient = new QueryClient();
 
 function AppRoutes() {
@@ -84,6 +88,12 @@ function AppRoutes() {
       <Route path="/track" element={<Track />} />
       <Route path="/reports" element={<Reports />} />
       <Route path="/pricing" element={<Pricing />} />
+      <Route path="/uk-to-zimbabwe-shipping" element={<ShippingLanding />} />
+      <Route path="/ireland-to-zimbabwe-shipping" element={<ShippingLanding />} />
+      <Route path="/drum-shipping-to-zimbabwe" element={<ShippingLanding />} />
+      <Route path="/terms" element={<Navigate replace to="/terms-and-conditions" />} />
+      <Route path="/privacy" element={<Navigate replace to="/privacy-policy" />} />
+      <Route path="/booking" element={<Navigate replace to="/book" />} />
       <Route path="/services" element={<Services />} />
       <Route path="/contact" element={<Contact />} />
       <Route path="/about" element={<AboutUs />} />
@@ -106,6 +116,7 @@ function AppRoutes() {
       <Route path="/delete-account" element={<DeleteAccount />} />
       <Route path="/book" element={<SimpleBooking />} />
       <Route path="/book-shipment" element={<BookShipment />} />
+      <Route path="/admin/loyalty" element={<RequireAuth><LoyaltyAdmin /></RequireAuth>} />
       <Route path="/dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
         <Route path="/super-admin" element={<RequireAuth><SuperAdminDashboard /></RequireAuth>} />
       <Route path="/account" element={<RequireAuth><Account /></RequireAuth>} />
@@ -141,7 +152,12 @@ function App() {
                       }>
                         {/* Vercel Speed Insights - Monitors web vital metrics */}
                         <SpeedInsights />
-                        <AppRoutes />
+                        <WebsiteAccess>
+                          <AppRoutes />
+                          <ScrollToTopButton />
+                          <ZimmyAnnouncement />
+                          <AIChatWidget />
+                        </WebsiteAccess>
                       </Suspense>
                     </Router>
                   </TooltipProvider>
@@ -149,9 +165,6 @@ function App() {
               </ThemeProvider>
             </RoleProvider>
           </AuthProvider>
-          <ScrollToTopButton />
-          <ZimmyAnnouncement />
-          <AIChatWidget />
           <Toaster />
         </div>
       </QueryClientProvider>

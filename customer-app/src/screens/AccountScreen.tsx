@@ -53,6 +53,7 @@ export default function AccountScreen() {
     { icon: 'star-outline' as const, label: 'Rate driver & service', sub: 'Review your goods and overall experience', onPress: () => navigation.navigate('Feedback') },
     { icon: 'help-circle-outline' as const, label: 'FAQ & shipping guidelines', sub: 'Prices, customs, coverage', onPress: () => Linking.openURL(`${business.company.website || ''}/faq`) },
     { icon: 'document-text-outline' as const, label: 'Terms & Conditions', sub: 'Your booking and shipping terms', onPress: () => Linking.openURL(`${business.company.website || ''}/terms-and-conditions`) },
+    { icon: 'open-outline' as const, label: 'Made by endonai', sub: 'endonai.com', onPress: () => Linking.openURL('https://endonai.com') },
     { icon: 'shield-checkmark-outline' as const, label: 'Privacy & complaints', sub: 'How we use data and how to raise a concern', onPress: () => Linking.openURL(`${business.company.website || ''}/privacy-policy`) },
   ];
 

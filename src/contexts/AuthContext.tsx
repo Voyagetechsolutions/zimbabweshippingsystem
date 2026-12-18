@@ -164,6 +164,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = async () => {
     try {
+      void fetch('/maintenance-session', { method: 'DELETE' }).catch(() => undefined);
       await supabase.auth.signOut();
       setIsAdmin(false);
       toast({

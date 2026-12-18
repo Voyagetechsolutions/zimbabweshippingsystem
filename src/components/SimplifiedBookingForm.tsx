@@ -1,3 +1,4 @@
+import { LEGAL_VERSION } from '@/utils/serviceAccess';
 import { catalogueUnitPrice } from '@/utils/cataloguePricing';
 import {hasPickupAddress} from '@/utils/bookingEntry';
 import { bookingStepIssues } from '@/utils/bookingValidation';
@@ -355,12 +356,21 @@ export const SimplifiedBookingForm = () => {
   const [showReceiverSecondPhone, setShowReceiverSecondPhone] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [legalOnFile, setLegalOnFile] = useState(false);
   const [bookingComplete, setBookingComplete] = useState(false);
   const [receiptData, setReceiptData] = useState<any>(null);
   const { toast } = useToast();
   // Booking stays open to guests, but a signed-in customer's booking must be
   // stamped with their user_id or it never appears on their dashboard.
   const { user } = useAuth();
+  useEffect(() => {
+    let active = true;
+    setLegalOnFile(false);
+    setAgreedToTerms(false);
+    if (user?.id) void (supabase.rpc as any)('booking_legal', { p_document: 'both', p_accept: false, p_channel: 'website' })
+      .then(({ data }: { data: boolean }) => { if (active) setLegalOnFile(data === true); });
+    return () => { active = false; };
+  }, [user?.id]);
   // Resolved pickup postcode: its coordinates bias address search, and its
   // coverage verdict gates step 1.
   const [postcodePlace, setPostcodePlace] = useState<PostcodeDetails | null>(null);
@@ -595,7 +605,7 @@ export const SimplifiedBookingForm = () => {
       setValidatedStep(1);
       return;
     }
-    if (!agreedToTerms) {
+    if (!agreedToTerms && !legalOnFile) {
       setSubmissionMessage('Terms and privacy: tick the agreement below after reading the Terms and Conditions and Privacy Notice.');
       focusField('legalAgreement');
       return;
@@ -606,6 +616,11 @@ export const SimplifiedBookingForm = () => {
     try {
       const latest=await loadWebBusinessConfiguration();
       if(JSON.stringify([latest.catalogue,latest.fees])!==JSON.stringify([business.catalogue,business.fees])){reloadBusiness();setPaymentConfirmed(false);setSubmissionMessage('Shipping prices have changed. Review the refreshed total and confirm payment details again.');return;}
+      if (user?.id && !legalOnFile) {
+        const { error } = await (supabase.rpc as any)('booking_legal', { p_document: 'both', p_accept: true, p_channel: 'website' });
+        if (error) throw error;
+        setLegalOnFile(true);
+      }
       // Generate tracking number and receipt number
       const timestamp = Date.now().toString();
       const trackingNumber = `ZSN${timestamp.slice(-8)}`;
@@ -660,6 +675,7 @@ export const SimplifiedBookingForm = () => {
       
       // Prepare metadata for shipment
       const shipmentMetadata = {
+        ...(!user?.id && { legalAcknowledgement: { version: LEGAL_VERSION, terms: true, privacy: true } }),
         legalAcceptance: {
           accepted: true,
           termsVersion: '2026-08-23',
@@ -2217,7 +2233,7 @@ export const SimplifiedBookingForm = () => {
             <input type="checkbox" checked={paymentConfirmed} onChange={event => setPaymentConfirmed(event.target.checked)} />
             <span>I will confirm the payment details with Accounts before each payment.</span>
           </label>
-          <label htmlFor="legalAgreement" className="flex cursor-pointer items-start gap-3 text-sm">
+          {legalOnFile ? <p className="text-sm">Terms accepted and Privacy Notice acknowledged for this account.</p> : <label htmlFor="legalAgreement" className="flex cursor-pointer items-start gap-3 text-sm">
             <input
               id="legalAgreement"
               type="checkbox"
@@ -2230,7 +2246,7 @@ export const SimplifiedBookingForm = () => {
               {' '}confirm I have read the <a className="font-semibold text-zim-green underline" href="/privacy-policy" target="_blank" rel="noreferrer">Privacy Notice</a>,
               {' '}and understand this is a booking request until Zimbabwe Shipping Services sends confirmation.
             </span>
-          </label>
+          </label>}
         </div>
       )}
 
@@ -2263,7 +2279,7 @@ export const SimplifiedBookingForm = () => {
           <Button
             type="button"
             onClick={handleSubmit}
-            disabled={isSubmitting || loadingSchedule || !agreedToTerms || !paymentConfirmed}
+            disabled={isSubmitting || loadingSchedule || (!agreedToTerms && !legalOnFile) || !paymentConfirmed}
             className="ml-auto bg-zim-green hover:bg-zim-green/90"
           >
             {isSubmitting ? 'Submitting...' : 'Submit Booking Request'}

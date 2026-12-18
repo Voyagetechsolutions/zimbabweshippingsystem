@@ -128,7 +128,8 @@ const Footer = () => {
         <div className="mt-12 pt-8 border-t border-gray-800">
           <div className="flex flex-col md:flex-row justify-between items-center gap-4">
             <p className="text-gray-500 text-sm">
-              &copy; {currentYear} Zimbabwe Shipping. All rights reserved.
+              &copy; {currentYear} Zimbabwe Shipping. All rights reserved.{' '}
+              <a href="https://endonai.com" target="_blank" rel="noopener noreferrer" className="underline">Made by endonai</a>
             </p>
             <div className="flex gap-6 text-sm">
               <Link to="/terms-and-conditions" className="text-gray-500 hover:text-white transition-colors">
@@ -154,6 +155,11 @@ const Footer = () => {
         <div className="w-1/3 bg-zim-yellow"></div>
         <div className="w-1/3 bg-zim-red"></div>
       </div>
+      <nav aria-label="Shipping guides" className="mx-auto flex max-w-5xl flex-wrap justify-center gap-x-5 gap-y-2 px-5 pb-5 text-sm">
+        <a className="underline" href="/uk-to-zimbabwe-shipping">UK to Zimbabwe shipping</a>
+        <a className="underline" href="/ireland-to-zimbabwe-shipping">Ireland to Zimbabwe shipping</a>
+        <a className="underline" href="/drum-shipping-to-zimbabwe">Drum shipping to Zimbabwe</a>
+      </nav>
     </footer>
   );
 };

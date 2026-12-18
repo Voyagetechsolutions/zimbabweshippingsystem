@@ -1,3 +1,4 @@
+import { blockDuringMaintenance } from "../_shared/maintenanceAccess.ts";
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
@@ -13,6 +14,9 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
+  const maintenance = await blockDuringMaintenance(req, corsHeaders);
+  if (maintenance) return maintenance;
+
 
   // Get Supabase client
   const authHeader = req.headers.get('Authorization');

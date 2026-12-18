@@ -62,6 +62,7 @@ import CustomQuoteManagement from '@/components/admin/CustomQuoteManagement';
 import ContentManagement from '@/components/admin/ContentManagement';
 import PaymentScheduleManagement from '@/components/admin/PaymentScheduleManagement';
 import ServiceReviewsTab from '@/components/admin/tabs/ServiceReviewsTab';
+import LoyaltyAdmin from '@/pages/LoyaltyAdmin';
 import ManualBookingTab from '@/components/admin/tabs/ManualBookingTab';
 import DeliveryNotesTab from '@/components/admin/tabs/DeliveryNotesTab';
 import InvoicesTab from '@/components/admin/tabs/InvoicesTab';
@@ -171,6 +172,7 @@ const AdminDashboardInner = () => {
       items: [
         { value: 'overview', label: 'Dashboard', icon: LayoutDashboard },
         { value: 'zimmy', label: 'Zimmy AI', icon: Bot },
+        { value: 'loyalty', label: 'Loyalty Program', icon: Users },
         { value: 'manualBooking', label: 'Manual Booking', icon: PlusCircle },
       ],
     },
@@ -568,6 +570,7 @@ const AdminDashboardInner = () => {
       case 'overview': return renderOverview();
       case 'companyActivity': return <CompanyActivity />;
       case 'zimmy': return <ZimmyAdminTab />;
+      case 'loyalty': return <LoyaltyAdmin />;
       case 'manualBooking': return <ManualBookingTab />;
       case 'shipments': return <ShipmentManagementTab />;
       case 'customQuotes': return <CustomQuoteManagement />;

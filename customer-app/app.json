@@ -3,11 +3,12 @@
     "name": "Zimbabwe Shipping",
     "slug": "zimbabwe-shiipping",
     "scheme": "zimbabweshipping",
-    "version": "1.1.15",
+    "version": "1.1.16",
     "orientation": "portrait",
     "icon": "./assets/icon-square.png",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "experiments": { "tsconfigPaths": false },
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",

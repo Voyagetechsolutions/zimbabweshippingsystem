@@ -12,7 +12,16 @@
       ]
     }
   ],
+  "redirects": [
+    { "source": "/terms", "destination": "/terms-and-conditions", "permanent": true },
+    { "source": "/privacy", "destination": "/privacy-policy", "permanent": true },
+    { "source": "/booking", "destination": "/book", "permanent": true },
+    { "source": "/about-us", "destination": "/about", "permanent": true }
+  ],
   "rewrites": [
+    { "source": "/uk-to-zimbabwe-shipping", "destination": "/uk-to-zimbabwe-shipping.html" },
+    { "source": "/ireland-to-zimbabwe-shipping", "destination": "/ireland-to-zimbabwe-shipping.html" },
+    { "source": "/drum-shipping-to-zimbabwe", "destination": "/drum-shipping-to-zimbabwe.html" },
     { "source": "/(.*)", "destination": "/" }
   ]
 }

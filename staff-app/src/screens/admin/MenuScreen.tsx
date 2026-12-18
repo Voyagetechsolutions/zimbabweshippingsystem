@@ -45,6 +45,7 @@ const SECTIONS: { title: string; data: Item[] }[] = [
   {
     title: 'Sales',
     data: [
+      { label: 'Loyalty Program', icon: 'gift-outline', to: 'LoyaltyAdmin' },
       { label: 'Customers', icon: 'people-outline', to: 'Customers' },
       { label: 'Quote Requests', icon: 'pricetag-outline', to: 'CustomQuotes' },
     ],

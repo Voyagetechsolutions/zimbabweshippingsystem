@@ -24,7 +24,7 @@ import {
   senderName, senderPhone, shippedItems, type Shipment,
 } from '../lib/shipment';
 import { enqueue, isMissingBackend, isNetworkError } from '../lib/offlineQueue';
-import { submitCollection, pendingCollection, requestId, pauseCollectionRetry, archiveRejectedCollection } from '../lib/collectionSubmission';
+import { submitCollection, pendingCollection, requestId, pauseCollectionRetry, archiveRejectedCollection, pendingLoyalty, savePendingLoyalty, syncPendingLoyalty, clearPendingLoyalty } from '../lib/collectionSubmission';
 import { flushPhotoQueue, queuePhoto, pendingPhotos } from '../lib/photoQueue';
 import { loadDriverProofs } from '../lib/driverProofs';
 
@@ -77,6 +77,11 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
   // Once the driver confirms, the invoice is theirs no longer.
   const [invoiceLocked, setInvoiceLocked] = useState(false);
   const invoiceLockedRef = useRef(false);
+  const [loyalty, setLoyalty] = useState<{ scanned: boolean; ready?: boolean; discount?: number; paidBefore?: number; prepaidEligible?: boolean } | null>(null);
+  const [loyaltyPending, setLoyaltyPending] = useState(false);
+  const [loyaltyCamera, setLoyaltyCamera] = useState(false);
+  const [loyaltyRedeem, setLoyaltyRedeem] = useState(false);
+  const scanningLoyalty = useRef(false);
   const paymentFields = useRef<PaymentFieldsRef>(null);
   const restoredPayment = useRef<{amount:string;method:string}|null>(null);
   useEffect(()=>{setFinancialConfirmed(false);},[items,discount,taxRate,currency]);
@@ -224,6 +229,37 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
     } finally { setBusy(null); }
   };
 
+  async function readLoyalty(code?: string) {
+    if (scanningLoyalty.current) return;
+    scanningLoyalty.current = true;
+    if (code !== undefined) setLoyaltyCamera(false);
+    try {
+      if (!session?.user.id) return;
+      const userId = session.user.id;
+      if (code !== undefined) await savePendingLoyalty(userId, stop.id, code.trim());
+      const pending = await pendingLoyalty(userId, stop.id);
+      if (pending) {
+        setLoyaltyPending(true);
+        setLoyalty(await syncPendingLoyalty(userId, stop.id));
+        setLoyaltyPending(false);
+      } else {
+        const { data, error } = await supabase.rpc('loyalty_scan', { p_stop_id: stop.id, p_code: null });
+        if (error) throw error;
+        setLoyalty(data);
+        setLoyaltyPending(false);
+      }
+    } catch (error: any) {
+      const userId = session?.user.id;
+      const saved = userId ? await pendingLoyalty(userId, stop.id).catch(() => null) : null;
+      const rejected = error.code === 'P0001' || error.code === '42501';
+      if (rejected && saved && userId) await clearPendingLoyalty(userId, stop.id).catch(() => undefined);
+      setLoyaltyPending(Boolean(saved && !rejected));
+      if (code !== undefined || rejected) Alert.alert('Loyalty scan not confirmed', saved && !rejected
+        ? 'The scan is saved on this device. It will be checked before collection sync.'
+        : error.message || 'Check the card and scan again.');
+    } finally { scanningLoyalty.current = false; }
+  }
+  useEffect(() => { if (pickup) void readLoyalty(); }, [pickup, stop.id, session?.user.id]);
   const verifyQr=async(value:string)=>{if(!value.trim() || qrBusy.current)return;qrBusy.current=true;setScanning(false);setBusy('qr');try{const{error}=await supabase.rpc('verify_driver_stop_qr',{p_stop_id:stop.id,p_qr_token:qrToken(value)});if(error)throw error;setQrVerified(true);Alert.alert('Customer signature verified','The shipment QR matches this assigned stop.');}catch(e:any){Alert.alert('QR verification failed',e?.message||'Scan the customer shipment QR code again.');}finally{qrBusy.current=false;setBusy(null);}};
 
   useEffect(() => { (async () => {
@@ -351,6 +387,7 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
     Keyboard.dismiss();
     setScanning(false);
     const { amount: amountPaid, method: paymentMethod } = collectionDraftPayment(paymentFields.current?.read(),restoredPayment.current);
+    if (loyaltyRedeem) { Alert.alert('Finish the collection to apply loyalty', 'Use Complete collection after checking payment.'); return; }
     const paymentOnly = invoiceLocked && confirm;
     const paid = Number(amountPaid || 0);
     if (amountPaid.trim() && (!Number.isFinite(paid) || paid < 0)) {
@@ -431,7 +468,18 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
       || !Number.isFinite(Number(payment.amount || 0)) || Number(payment.amount || 0) < 0)) {
       setCompletionError('Check each item description, quantity and price, and enter a valid amount paid before collecting.'); return;
     }
+    if (pickup && loyaltyRedeem) {
+      const amount = Number(payment.amount || 0);
+      const paidBefore = Number(loyalty?.paidBefore || 0);
+      const paidInFull = loyalty?.prepaidEligible === true && amount === 0;
+      const cashInFull = paidBefore === 0 && amount === total && /^(cash|cash on collection)$/i.test(payment.method.trim());
+      if (!paidInFull && !cashInFull) {
+        setCompletionError('Enter the full discounted cash amount, or turn off the reward to keep it for a later shipment.');
+        return;
+      }
+    }
     Keyboard.dismiss();
+    setLoyaltyCamera(false);
     setScanning(false);
     completing.current = true;
     setBusy('complete');
@@ -440,7 +488,7 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
       if (pickup) {
         if (!session?.user.id) throw new Error('Sign in before completing.');
         const confirmed = await submitCollection(session.user.id, stop.id, {
-          items:lineItems, discount:Number(discount || 0), taxRate:Number(taxRate || 0),
+          items:lineItems, discount:effectiveDiscount, loyaltyRedeem, taxRate:Number(taxRate || 0),
           currency, notes:notes.trim() || null, amountPaid:Number(payment.amount || 0),
           paymentMethod:payment.method.trim(), confirm:true, expectedInvoice:expectedInvoice.current,
           validationVersion:2,quantitiesConfirmed:financialConfirmed,totalConfirmed:financialConfirmed,confirmedTotal:total.toFixed(2),
@@ -487,13 +535,14 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
   // Totals computed with the same helper the website, admin and customer use,
   // so the figure the driver reads out at the door is the figure on every
   // other screen rather than a fourth opinion.
+  const effectiveDiscount = loyaltyRedeem ? Number(loyalty?.discount || 0) : Number(discount || 0);
   const { subtotal, tax, total } = calculateTotals({
     items: items.map((i) => ({
       description: i.description,
       quantity: Number(i.quantity) || 0,
       unitPrice: Number(i.unitPrice) || 0,
     })),
-    discount: Number(discount) || 0,
+    discount: effectiveDiscount,
     taxRate: Number(taxRate) || 0,
     currency,
   });
@@ -509,7 +558,33 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
       <View style={styles.hero}><Text style={styles.stepEyebrow}>{pickup ? 'COLLECTION UNFINISHED' : 'DELIVERY HANDOVER'}</Text><Text style={styles.customer}>{stop.customerName}</Text><Text style={styles.ref}>{stop.trackingNumber}</Text><Text style={styles.draftNote}>{pickup ? 'Arrival recorded. Use Complete collection in the final step to save the handover and receive a server receipt.' : 'Arrival recorded. Finish the handover below.'}</Text></View>
       {photoWarning ? <Text style={styles.help}>{photoWarning}</Text> : null}
 
-      {pickup ? <View style={styles.card}><Text style={styles.sectionTitle}>Verify details → collect</Text><Text style={styles.help}>Check the name, pickup address and goods with the person handing them over. No customer app is required. Check quantities and prices before collecting. QR, codes and photos are optional. Record cash separately from the total charge.</Text><Pressable style={styles.outline} onPress={() => setShowVerification(!showVerification)}><Text style={styles.outlineText}>{showVerification ? 'Hide optional QR / code' : 'Use QR / code (optional)'}</Text></Pressable></View> : null}
+      {pickup && <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Loyalty Program</Text>
+        <Text style={styles.help}>{loyalty?.scanned ? 'Card matched. The scan will count once the collection is confirmed.' : 'Ask the customer if they have a loyalty card. They can join in the customer app, or you can continue collecting.'}</Text>
+        {loyaltyPending && <>
+          <Text style={styles.help}>Scan pending sync. A stamp or discount can be confirmed once the card has been checked by the server.</Text>
+          <Pressable accessibilityRole="button" style={styles.outline} onPress={() => void readLoyalty()}><Text style={styles.outlineText}>Retry loyalty scan</Text></Pressable>
+          <Pressable accessibilityRole="button" style={styles.outline} onPress={() => {
+            const userId = session?.user.id;
+            if (!userId) return;
+            void clearPendingLoyalty(userId, stop.id).then(() => setLoyaltyPending(false)).catch(() => Alert.alert('Cannot clear scan', 'Try again before completing the collection.'));
+          }}><Text style={styles.outlineText}>Discard pending loyalty scan</Text></Pressable>
+        </>}
+        {loyaltyCamera ? <>
+          <View style={styles.qrFrame}><CameraView style={StyleSheet.absoluteFill} barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={({ data }) => void readLoyalty(data)} /></View>
+          <Pressable style={styles.outline} accessibilityRole="button" onPress={() => setLoyaltyCamera(false)}><Text style={styles.outlineText}>Close scanner</Text></Pressable>
+        </> : !loyaltyPending && !loyalty?.scanned && <Pressable accessibilityRole="button" style={styles.outline} onPress={async () => {
+          if (permission?.granted || (await requestPermission()).granted) { setScanning(false); setShowVerification(false); setLoyaltyCamera(true); }
+        }}><Text style={styles.outlineText}>Scan loyalty card</Text></Pressable>}
+        {loyalty?.ready && <Text style={styles.help}>20% reward ready. Apply it for full cash at collection or verified full advance payment. Advance payments may require an office refund.</Text>}
+        {loyalty?.ready && invoiceLocked && <Text style={styles.help}>This invoice was already confirmed. Ask the office to review the reward before completing the collection.</Text>}
+        {loyalty?.ready && Number(loyalty.paidBefore) > 0 && !loyalty.prepaidEligible && <Text style={styles.help}>The recorded payment does not qualify. The reward will stay available for a later eligible shipment.</Text>}
+        {loyalty?.ready && Number(loyalty.discount) > 0 && (Number(loyalty.paidBefore || 0) === 0 || loyalty.prepaidEligible) && !invoiceLocked && Number(discount || 0) === 0 && <View style={styles.confirmRow}>
+          <Switch accessibilityLabel="Apply loyalty reward" value={loyaltyRedeem} onValueChange={value => { setLoyaltyRedeem(value); setFinancialConfirmed(false); setShowExtras(true); }} disabled={busy !== null || pendingState === 'pending'} />
+          <Text style={styles.confirmText}>Apply {invoiceSymbol(currency)}{Number(loyalty.discount).toFixed(2)} off shipping</Text>
+        </View>}
+      </View>}
+      {pickup ? <View style={styles.card}><Text style={styles.sectionTitle}>Verify details → collect</Text><Text style={styles.help}>Check the name, pickup address and goods with the person handing them over. No customer app is required. Check quantities and prices before collecting. QR, codes and photos are optional. Record cash separately from the total charge.</Text><Pressable style={styles.outline} onPress={() => { setLoyaltyCamera(false); setShowVerification(!showVerification); }}><Text style={styles.outlineText}>{showVerification ? 'Hide optional QR / code' : 'Use QR / code (optional)'}</Text></Pressable></View> : null}
       {!pickup || showVerification ? <View style={styles.card}>
         <View style={styles.sectionHead}><Ionicons name="qr-code-outline" size={21} color={colors.primary}/><View style={{flex:1}}><Text style={styles.stepEyebrow}>STEP 1 · OPEN SHIPMENT</Text><Text style={styles.sectionTitle}>Verify the customer shipment QR</Text></View></View>
         {qrVerified || codeVerified ? <View style={styles.verified}><Ionicons name="shield-checkmark" size={24} color={colors.primary}/><Text style={styles.saved}>{qrVerified ? 'Correct shipment opened by QR — continue with the handover details below' : 'Shipment opened with the customer code — continue with the handover details below'}</Text></View> : <>
@@ -626,11 +701,11 @@ export default function CollectionScannerScreen({ route, navigation }: Props) {
 
             <Pressable style={styles.addItem} disabled={busy !== null || pendingState==='pending'} onPress={()=>setItems((current)=>[...current,{itemId:requestId(),description:'',quantity:'1',unitPrice:''}])}><Ionicons name="add-circle-outline" size={18} color={colors.primary}/><Text style={styles.addItemText}>Add invoice item</Text></Pressable>
 
-            <View style={styles.row}><View style={styles.flex}><Label text="Discount" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={discount} onChangeText={setDiscount} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Tax %" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={taxRate} onChangeText={setTaxRate} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Currency" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={currency} onChangeText={setCurrency} autoCapitalize="characters" /></View></View>
+            <View style={styles.row}><View style={styles.flex}><Label text="Discount" /><TextInput style={styles.input} editable={!loyaltyRedeem && busy === null && pendingState!=='pending'} value={loyaltyRedeem ? effectiveDiscount.toFixed(2) : discount} onChangeText={setDiscount} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Tax %" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={taxRate} onChangeText={setTaxRate} keyboardType="decimal-pad" /></View><View style={styles.flex}><Label text="Currency" /><TextInput style={styles.input} editable={busy === null && pendingState!=='pending'} value={currency} onChangeText={setCurrency} autoCapitalize="characters" /></View></View>
 
             <View style={styles.totalsBox}>
               <View style={styles.totalsRow}><Text style={styles.totalsLabel}>Subtotal</Text><Text style={styles.totalsValue}>{invoiceSymbol(currency)}{subtotal.toFixed(2)}</Text></View>
-              {Number(discount) > 0 ? <View style={styles.totalsRow}><Text style={styles.totalsLabel}>Discount</Text><Text style={styles.totalsValue}>-{invoiceSymbol(currency)}{Number(discount).toFixed(2)}</Text></View> : null}
+              {effectiveDiscount > 0 ? <View style={styles.totalsRow}><Text style={styles.totalsLabel}>{loyaltyRedeem ? 'Loyalty discount' : 'Discount'}</Text><Text style={styles.totalsValue}>-{invoiceSymbol(currency)}{effectiveDiscount.toFixed(2)}</Text></View> : null}
               {tax > 0 ? <View style={styles.totalsRow}><Text style={styles.totalsLabel}>Tax</Text><Text style={styles.totalsValue}>{invoiceSymbol(currency)}{tax.toFixed(2)}</Text></View> : null}
               <View style={styles.totalsRow}><Text style={styles.totalsTotal}>Total</Text><Text style={styles.totalsTotal}>{invoiceSymbol(currency)}{total.toFixed(2)}</Text></View>
             </View>

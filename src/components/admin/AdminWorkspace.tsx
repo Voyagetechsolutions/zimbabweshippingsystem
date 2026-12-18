@@ -55,6 +55,7 @@ export default function AdminWorkspace({ role, openCompanyTools }: { role: Works
         <h1 className="text-2xl font-semibold">{workspaceTitle(role)}</h1>
         <div className="flex flex-wrap gap-2">
           {openCompanyTools && <Button variant="outline" onClick={openCompanyTools}>Company operations</Button>}
+          <Button variant="outline" asChild><Link to="/admin/loyalty">Loyalty Program</Link></Button>
           <Button variant="outline" onClick={w.refresh}>Refresh</Button>
           <Button variant="outline" onClick={() => void signOut()}>Sign out</Button>
         </div>

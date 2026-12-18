@@ -55,6 +55,15 @@ export default function BookScreen() {
   const [pickupAddressId, setPickupAddressId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const [legalOnFile, setLegalOnFile] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setLegalOnFile(false);
+    setAgreed(false);
+    if (session?.user.id) void supabase.rpc('booking_legal', { p_document: 'both', p_accept: false, p_channel: 'customer_app' })
+      .then(({ data }) => { if (active) setLegalOnFile(data === true); });
+    return () => { active = false; };
+  }, [session?.user.id]);
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [otherPaymentsOpen, setOtherPaymentsOpen] = useState(false);
   const { palette } = useAppTheme();
@@ -253,7 +262,7 @@ export default function BookScreen() {
   };
 
   const submit = async () => {
-    if (!paymentConfirmed || submitting) return;
+    if (!paymentConfirmed || submitting || (!agreed && !legalOnFile)) return;
     if (!validPickupPostcode(draft.collectionPostcode, draft.country) || collection.loading || collection.failed) {
       setStep(0);
       return;
@@ -262,6 +271,12 @@ export default function BookScreen() {
     try {
       const latest=await loadBusinessConfig(true);
       if(JSON.stringify(draftLines(draft,latest,deliveryMethod).lines)!==JSON.stringify(lines)){await reloadConfig();setPaymentConfirmed(false);Alert.alert('Shipping prices updated','Review the refreshed total and confirm payment details again.');return;}
+      if (!legalOnFile) {
+        if (!(await ensureSession())) throw new SessionExpiredError();
+        const { error } = await supabase.rpc('booking_legal', { p_document: 'both', p_accept: true, p_channel: 'customer_app' });
+        if (error) throw error;
+        setLegalOnFile(true);
+      }
       const created = await createBooking({
         ...draft,
         scheduleId: collection.date ? collection.route?.id ?? null : null,
@@ -848,10 +863,10 @@ export default function BookScreen() {
                 </View>
                 <Text style={styles.hint}>Includes collection, tracking, customs & declarations. The final total is confirmed and validated by our team{hasCustom ? ', including your custom items' : ''}.</Text>
               </Card>
-              <Pressable onPress={() => setAgreed(!agreed)} style={styles.agreeRow} hitSlop={6}>
+              {legalOnFile ? <Text style={[styles.agreeText, { color: palette.text }]}>Terms accepted and Privacy Notice acknowledged for this account.</Text> : <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} onPress={() => setAgreed(!agreed)} style={styles.agreeRow} hitSlop={6}>
                 <Ionicons name={agreed ? 'checkbox' : 'square-outline'} size={22} color={agreed ? colors.green : palette.textFaint} />
                 <Text style={[styles.agreeText, { color: palette.text }]}>I agree to the Terms & Conditions and confirm I have read the Privacy Notice</Text>
-              </Pressable>
+              </Pressable>}
               <View style={styles.legalLinks}>
                 <Text accessibilityRole="link" onPress={() => Linking.openURL(`${business.company.website || ''}/terms-and-conditions`)} style={styles.legalLink}>Read Terms & Conditions</Text>
                 <Text accessibilityRole="link" onPress={() => Linking.openURL(`${business.company.website || ''}/privacy-policy`)} style={styles.legalLink}>Read Privacy Notice</Text>
@@ -863,7 +878,7 @@ export default function BookScreen() {
         <View style={[styles.footer, { backgroundColor: palette.surface, borderTopColor: palette.border, paddingBottom: spacing.lg + insets.bottom }]}>
           {step < STEPS.length - 1
             ? <Button title="Continue" onPress={() => setStep(step + 1)} disabled={!stepValid()} />
-            : <Button title="CONFIRM BOOKING" onPress={submit} busy={submitting} disabled={!agreed || !paymentConfirmed} />}
+            : <Button title="CONFIRM BOOKING" onPress={submit} busy={submitting} disabled={(!agreed && !legalOnFile) || !paymentConfirmed} />}
         </View>
       </View>
     </SafeAreaView>

@@ -10,10 +10,11 @@ module.exports = {
     name: 'Zimbabwe Shipping Staff',
     slug: 'zimbabwe-shipping-staff',
     description: 'Secure operations, finance and driver tools for Zimbabwe Shipping staff.',
-    version: '1.1.23',
+    version: '1.1.24',
     orientation: 'portrait',
     icon: './assets/staff-icon-v2.png',
     userInterfaceStyle: 'light',
+    experiments: { tsconfigPaths: false },
     splash: {
       image: './assets/staff-splash-v2.png',
       resizeMode: 'contain',
