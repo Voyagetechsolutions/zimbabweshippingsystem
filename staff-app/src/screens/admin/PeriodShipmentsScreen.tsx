@@ -12,6 +12,7 @@ import { money } from '../../lib/format';
 import { customerRef, senderName, statusChoices, type Shipment } from '../../lib/shipment';
 import { getInvoice, getPaymentSummary, invoiceSymbol, isIssued } from '../../lib/invoice';
 import { isPlaceholderRoute } from '../../lib/collections';
+import { realValue } from '../../lib/collectionSchedule';
 import { bulkUpdateShipments, setRecordsDeleted } from '../../lib/records';
 import { matchesShipmentQuery } from '../../lib/shipmentSearch';
 import { ConfirmSheet, OptionSheet, type SheetOption } from '../../components/OptionSheet';
@@ -29,13 +30,34 @@ import { ConfirmSheet, OptionSheet, type SheetOption } from '../../components/Op
  * and offers Undo.
  */
 
-type Params = { periodId: string; name?: string };
+type Params = { periodId: string; name?: string; unassigned?: boolean };
 
 const UNROUTED = 'No route yet';
+const UNASSIGNED_PERIOD_ID = '__unassigned__';
+
+function collectionWarning(shipment: Shipment, scheduleRoute: Map<string, string>): string | null {
+  const meta: any = shipment.metadata || {};
+  const col = meta.collection || {};
+  const fromSchedule = shipment.collection_schedule_id ? scheduleRoute.get(shipment.collection_schedule_id) : null;
+  const hasRoute = !isPlaceholderRoute(fromSchedule) || !isPlaceholderRoute(col.route || meta.collectionRoute);
+  const hasDate = Boolean(realValue(col.date) || realValue(meta.collectionDate));
+  if (!shipment.collection_period_id) {
+    if (!hasRoute && !hasDate) return 'Missing period, route & date';
+    if (!hasRoute) return 'Missing period & route';
+    if (!hasDate) return 'Missing period & date';
+    return 'Missing collection period';
+  }
+  if (col.requiresConfirmation || col.routeConfirmationRequired) return 'Collection needs confirmation';
+  if (!hasRoute && !hasDate) return 'Missing route & date';
+  if (!hasRoute) return 'No route assigned';
+  if (!hasDate) return 'No collection date';
+  return null;
+}
 
 export default function PeriodShipmentsScreen() {
   const navigation = useNavigation<any>();
-  const { periodId, name } = (useRoute().params || {}) as Params;
+  const { periodId, name, unassigned } = (useRoute().params || {}) as Params;
+  const isUnassigned = Boolean(unassigned || periodId === UNASSIGNED_PERIOD_ID);
 
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [schedules, setSchedules] = useState<any[]>([]);
@@ -56,11 +78,13 @@ export default function PeriodShipmentsScreen() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const shipmentQuery = supabase
+      const baseQuery = supabase
         .from('shipments')
-        .select('id,tracking_number,customer_reference,status,created_at,metadata,collection_schedule_id,deleted_at')
-        .eq('collection_period_id', periodId)
+        .select('id,tracking_number,customer_reference,status,origin,destination,created_at,updated_at,metadata,collection_schedule_id,collection_period_id,collection_run_id,deleted_at')
         .order('created_at', { ascending: false });
+      const shipmentQuery = isUnassigned
+        ? baseQuery.is('collection_period_id', null)
+        : baseQuery.eq('collection_period_id', periodId);
 
       const [shipmentResult, scheduleResult, periodResult] = await Promise.all([
         showDeleted ? shipmentQuery : shipmentQuery.is('deleted_at', null),
@@ -69,7 +93,9 @@ export default function PeriodShipmentsScreen() {
         // capitalisation, one holding every booking and the other every route.
         // Matching on the id alone leaves a full period with no routes to
         // assign work to.
-        supabase.rpc('period_schedules', { p_period_id: periodId }),
+        isUnassigned
+          ? supabase.from('collection_schedules').select('id,route,country,pickup_date,pickup_on').is('deleted_at', null).order('route')
+          : supabase.rpc('period_schedules', { p_period_id: periodId }),
         // Every other period, so a shipment can be pushed to the next month.
         supabase
           .from('collection_periods')
@@ -79,7 +105,9 @@ export default function PeriodShipmentsScreen() {
           .order('name'),
       ]);
       if (shipmentResult.error) throw shipmentResult.error;
-      setShipments((shipmentResult.data || []) as Shipment[]);
+      const rows = ((shipmentResult.data || []) as Shipment[]).filter((row: any) =>
+        !isUnassigned || (String(row.status || '').toLowerCase() !== 'invoice only' && row.metadata?.recordType !== 'invoice_only'));
+      setShipments(rows);
       setSchedules(scheduleResult.data || []);
       setPeriods(periodResult.data || []);
     } catch (err: any) {
@@ -88,7 +116,7 @@ export default function PeriodShipmentsScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [periodId, showDeleted]);
+  }, [periodId, isUnassigned, showDeleted]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -251,14 +279,14 @@ export default function PeriodShipmentsScreen() {
    */
   const periodOptions = useMemo<SheetOption[]>(
     () => periods
-      .filter((p: any) => p.id !== periodId)
+      .filter((p: any) => isUnassigned || p.id !== periodId)
       .map((p: any) => ({
         key: String(p.id),
         label: String(p.name || `${p.month || ''} ${p.year || ''}`.trim() || 'Unnamed period'),
         detail: p.status ? String(p.status) : undefined,
         icon: 'calendar-outline' as const,
       })),
-    [periods, periodId],
+    [periods, periodId, isUnassigned],
   );
 
   const doDelete = useCallback(async () => {
@@ -339,6 +367,13 @@ export default function PeriodShipmentsScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
       >
         {error ? <View style={styles.notice}><Text style={styles.noticeText}>{error}</Text></View> : null}
+        {isUnassigned ? (
+          <View style={styles.notice}>
+            <Text style={styles.noticeText}>
+              These bookings do not have a collection period assigned yet. Select bookings below to assign a period or route, or open one to edit its details.
+            </Text>
+          </View>
+        ) : null}
 
         <View style={styles.reportCard}>
           <Text style={styles.reportTitle}>PERIOD REPORT</Text>
@@ -413,6 +448,11 @@ export default function PeriodShipmentsScreen() {
                     <Text style={styles.rowMeta} numberOfLines={1}>
                       {shipment.customer_reference || customerRef(shipment)} · {shipment.status || 'No status'}
                     </Text>
+                    {collectionWarning(shipment, scheduleRoute) ? (
+                      <Text style={styles.rowWarn} numberOfLines={1}>
+                        ⚠ {collectionWarning(shipment, scheduleRoute)}
+                      </Text>
+                    ) : null}
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={styles.rowAmount}>{money(total, symbol)}</Text>
@@ -528,12 +568,12 @@ export default function PeriodShipmentsScreen() {
 
       <OptionSheet
         visible={sheet === 'period'}
-        title="Move to another period"
-        subtitle={`${countLabel} · this also takes them off their route`}
+        title={isUnassigned ? 'Assign to collection period' : 'Move to another period'}
+        subtitle={isUnassigned ? countLabel : `${countLabel} · this also takes them off their route`}
         options={periodOptions}
         busy={busy}
         emptyText="There is no other collection period to move these to."
-        onSelect={(id) => applyBulk({ collectionPeriodId: id, clearSchedule: true })}
+        onSelect={(id) => applyBulk({ collectionPeriodId: id, clearSchedule: !isUnassigned })}
         onClose={() => setSheet(null)}
       />
 
@@ -596,6 +636,7 @@ const styles = StyleSheet.create({
   rowGone: { opacity: 0.55 },
   rowName: { fontSize: 14.5, fontWeight: '700', color: colors.text },
   rowMeta: { fontSize: 11.5, color: colors.textMuted, marginTop: 1 },
+  rowWarn: { fontSize: 11, fontWeight: '700', color: colors.amber, marginTop: 2 },
   rowAmount: { fontSize: 14, fontWeight: '800', color: colors.text },
   restore: { fontSize: 12, fontWeight: '800', color: colors.primary, paddingHorizontal: 6 },
   empty: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl },

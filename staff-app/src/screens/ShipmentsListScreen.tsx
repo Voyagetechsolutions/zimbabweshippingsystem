@@ -21,14 +21,22 @@ type Props = NativeStackScreenProps<ShipmentsStackParams, 'ShipmentsList'>;
 const IN_TRANSIT = ['in transit', 'intransit', 'ontransit', 'zim warehouse', 'out for delivery'];
 
 // Time-and-stage chips instead of raw status values.
-const FILTERS = ['All', 'Today', 'This Week', 'Overdue', 'Ready', 'Transit', 'Delivered'];
+const FILTERS = ['All', 'Unassigned', 'Today', 'This Week', 'Overdue', 'Ready', 'Transit', 'Delivered'];
 
-function matchesFilter(s: Shipment, filter: string): boolean {
+function hasIncompleteCollection(s: Shipment, schedules: ScheduleRow[]): boolean {
+  const collection = resolveCollection(s, schedules);
+  const metaCol = (s.metadata as any)?.collection || {};
+  return !(s as any).collection_period_id || !collection.route || !collection.date
+    || Boolean(metaCol.requiresConfirmation || metaCol.routeConfirmationRequired);
+}
+
+function matchesFilter(s: Shipment, filter: string, schedules: ScheduleRow[]): boolean {
   const status = (s.status || '').toLowerCase();
   const created = new Date(s.created_at).getTime();
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
   switch (filter) {
+    case 'Unassigned': return hasIncompleteCollection(s, schedules);
     case 'Today': return created >= startOfToday.getTime();
     case 'This Week': return created >= startOfToday.getTime() - 6 * 864e5;
     case 'Overdue': return hasInvoice(s) && getInvoiceStatus(getInvoice(s)) === 'overdue';
@@ -79,9 +87,9 @@ export default function ShipmentsListScreen({ navigation }: Props) {
         senderEmail(s).toLowerCase().includes(q) ||
         s.origin?.toLowerCase().includes(q) ||
         s.destination?.toLowerCase().includes(q);
-      return matchesSearch && matchesFilter(s, filter);
+      return matchesSearch && matchesFilter(s, filter, schedules);
     });
-  }, [shipments, query, filter]);
+  }, [shipments, query, filter, schedules]);
 
   const stats = useMemo(() => ({
     total: shipments.length,
@@ -132,6 +140,14 @@ export default function ShipmentsListScreen({ navigation }: Props) {
             {collection.route || 'No route yet'} · {collectionDateLabel(collection.date)}
           </Text>
         </View>
+        {!(item as any).collection_period_id || !collection.route || !collection.date ? (
+          <View style={styles.warnRow}>
+            <Ionicons name="warning-outline" size={13} color={colors.amber} />
+            <Text style={styles.warnText} numberOfLines={1}>
+              {!(item as any).collection_period_id ? 'No collection period assigned' : 'Incomplete collection details'}
+            </Text>
+          </View>
+        ) : null}
         <StageDots status={item.status} />
       </Pressable>
     );
@@ -236,6 +252,8 @@ const styles = StyleSheet.create({
   pLabel: { fontSize: 10, color: colors.textFaint, textTransform: 'uppercase', letterSpacing: 0.4 },
   pName: { fontSize: 13, fontWeight: '600', color: colors.text, marginTop: 1 },
   pSub: { fontSize: 12, color: colors.textMuted },
+  warnRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  warnText: { fontSize: 11.5, fontWeight: '700', color: colors.amber },
   center: { paddingVertical: 48, alignItems: 'center' },
   empty: { color: colors.textMuted, fontSize: 14 },
   footer: { textAlign: 'center', color: colors.textFaint, fontSize: 12, paddingVertical: spacing.md },

@@ -41,6 +41,13 @@ function EditQuantity({label,value,onChange,minimum=0}:{label:string;value:numbe
   </div></div>;
 }
 
+const PLACEHOLDER_TEXT = /^(to be (confirmed|assigned)|not (set|assigned)|tbc|n\/?a|none|unknown|-|—)$/i;
+const cleanCollectionValue = (value: unknown): string | undefined => {
+  const text = String(value ?? '').trim();
+  if (!text || PLACEHOLDER_TEXT.test(text)) return undefined;
+  return text;
+};
+
 export const EditBookingDialog: React.FC<{
   shipmentId: string | null;
   open: boolean;
@@ -104,6 +111,9 @@ export const EditBookingDialog: React.FC<{
     }
     setBusy(true);
     try {
+      const routeVal = cleanCollectionValue(collection.route);
+      const dateVal = cleanCollectionValue(collection.date);
+      const scheduleVal = cleanCollectionValue(collection.scheduleId);
       const { error } = receiverOnly ? await db.rpc('update_customer_receiver', {
         p_shipment_id: shipmentId, p: { name: recipient.name, phone: recipient.phone },
       }) : await db.rpc('update_customer_shipment', {
@@ -113,9 +123,9 @@ export const EditBookingDialog: React.FC<{
           ...details, paymentMethod,
           sender: { ...sender, postalCode: sender.postalCode ?? sender.postcode ?? '' },
           recipient,
-          route: collection.route,
-          collectionDate: collection.date,
-          scheduleId: collection.scheduleId,
+          ...(routeVal ? { route: routeVal } : {}),
+          ...(dateVal ? { collectionDate: dateVal } : {}),
+          ...(scheduleVal ? { scheduleId: scheduleVal } : {}),
           origin: `${sender.country || 'United Kingdom'}: ${sender.address || ''}, ${sender.city || ''} ${sender.postalCode ?? sender.postcode ?? ''}`,
           destination: `${recipient.address || ''}, ${recipient.city || ''}`,
         } as any,

@@ -56,3 +56,14 @@ it('keeps unsaved edits available when saving fails and rejects empty success re
   expect(screen.getByLabelText('First name')).toHaveValue('Still here');expect(mocks.back).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'SAVE CHANGES'}));await waitFor(()=>expect(mocks.alert).toHaveBeenCalledWith('Could not save changes','The booking was not updated. Please try again.'));
 });
+
+it('omits placeholder collection fields on ordinary edits',async()=>{
+  mocks.shipment.metadata.collection={route:'To be assigned',date:'To be confirmed'};
+  render(<EditShipmentScreen/>);await screen.findByLabelText('First name');
+  fireEvent.click(screen.getByRole('button',{name:'SAVE CHANGES'}));
+  await waitFor(()=>expect(mocks.rpc).toHaveBeenCalledWith('update_customer_shipment',expect.any(Object)));
+  const payload=mocks.rpc.mock.calls[0][1].p;
+  expect(payload.route).toBeUndefined();
+  expect(payload.collectionDate).toBeUndefined();
+  expect(payload.scheduleId).toBeUndefined();
+});

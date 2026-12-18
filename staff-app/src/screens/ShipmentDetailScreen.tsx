@@ -127,6 +127,7 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
   const [editDetails, setEditDetails] = useState(false);
   const [form, setForm] = useState<DetailsForm>(blankForm());
+  const [initialForm, setInitialForm] = useState<DetailsForm | null>(null);
   /** The route the postcode maps to, and whether the typed route disagrees. */
   const [suggestedRoute, setSuggestedRoute] = useState<RouteMatch | null>(null);
 
@@ -316,8 +317,11 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
   const canConfirm = dashboardRole === 'admin' || Boolean(region);
 
   const writeMetadata = async (patch: any, extra: Record<string, unknown> = {}) => {
-    const metadata = { ...(shipment.metadata || {}), ...patch };
-    const {data,error}=await supabase.rpc('save_staff_shipment_details',{p_shipment_id:shipment.id,p_patch:patch,p_extra:extra});
+    const { data, error } = await supabase.rpc('save_staff_shipment_details', {
+      p_shipment_id: shipment.id,
+      p_patch: patch,
+      p_extra: extra,
+    });
     if (error) throw error;
     setShipment(data as Shipment);
     return data.metadata;
@@ -427,54 +431,96 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
     setBusy(true);
     try {
       const existing: any = shipment.metadata || {};
-      const sender = {
-        ...(existing.sender || existing.senderDetails || {}),
-        firstName: form.senderFirstName.trim(),
-        lastName: form.senderLastName.trim(),
-        name: `${form.senderFirstName} ${form.senderLastName}`.trim(),
-        email: form.senderEmail.trim(),
-        phone: form.senderPhone.trim(),
-        address: form.senderAddress.trim(),
-        city: form.senderCity.trim(),
-        postcode: form.senderPostcode.trim(),
-        country: form.senderCountry.trim(),
-      };
-      const recipient = {
-        ...(existing.recipient || existing.recipientDetails || {}),
-        name: form.receiverName.trim(),
-        phone: form.receiverPhone.trim(),
-        address: form.receiverAddress.trim(),
-        city: form.receiverCity.trim(),
-      };
-      const collectionPatch = {
-        ...(existing.collection || {}),
-        route: form.collectionRoute.trim() || null,
-        date: form.collectionDate.trim() || null,
-      };
-      // Blank rows are dropped rather than written as empty lines.
-      const lines = form.items
-        .map((line) => ({
-          description: line.description.trim(),
-          quantity: Math.max(0, Number(line.quantity) || 0),
-          unitPrice: Math.max(0, Number(line.unitPrice) || 0),
-        }))
-        .filter((line) => line.description.length > 0);
-      const invoicePatch = { ...(existing.invoice || {}), currency: form.currency, items: lines };
-      const invoiceTotal = lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
+      const baseline = initialForm;
+      const patch: Record<string, any> = {};
+      const extra: Record<string, unknown> = {};
 
-      await writeMetadata(
-        {
-          sender, recipient, collection: collectionPatch, invoice: invoicePatch,
-          pricing: { ...(existing.pricing || {}), currency: form.currency, finalAmount: invoiceTotal },
-          senderDetails: undefined, recipientDetails: undefined,
-        },
-        {
-          origin: [sender.country, `${sender.address}, ${sender.city} ${sender.postcode}`.trim()].filter(Boolean).join(': '),
-          destination: [recipient.address, recipient.city].filter(Boolean).join(', '),
-          goods_description: form.goodsDescription.trim() || null,
-        },
-      );
-      setShipment((current) => ({ ...current, goods_description: form.goodsDescription.trim() || null }));
+      const senderChanged = !baseline
+        || form.senderFirstName !== baseline.senderFirstName
+        || form.senderLastName !== baseline.senderLastName
+        || form.senderEmail !== baseline.senderEmail
+        || form.senderPhone !== baseline.senderPhone
+        || form.senderAddress !== baseline.senderAddress
+        || form.senderCity !== baseline.senderCity
+        || form.senderPostcode !== baseline.senderPostcode
+        || form.senderCountry !== baseline.senderCountry;
+
+      if (senderChanged) {
+        const sender = {
+          ...(existing.sender || existing.senderDetails || {}),
+          firstName: form.senderFirstName.trim(),
+          lastName: form.senderLastName.trim(),
+          name: `${form.senderFirstName} ${form.senderLastName}`.trim(),
+          email: form.senderEmail.trim(),
+          phone: form.senderPhone.trim(),
+          address: form.senderAddress.trim(),
+          city: form.senderCity.trim(),
+          postcode: form.senderPostcode.trim(),
+          country: form.senderCountry.trim(),
+        };
+        patch.sender = sender;
+        extra.origin = [sender.country, `${sender.address}, ${sender.city} ${sender.postcode}`.trim()].filter(Boolean).join(': ');
+      }
+
+      const recipientChanged = !baseline
+        || form.receiverName !== baseline.receiverName
+        || form.receiverPhone !== baseline.receiverPhone
+        || form.receiverAddress !== baseline.receiverAddress
+        || form.receiverCity !== baseline.receiverCity;
+
+      if (recipientChanged) {
+        const recipient = {
+          ...(existing.recipient || existing.recipientDetails || {}),
+          name: form.receiverName.trim(),
+          phone: form.receiverPhone.trim(),
+          address: form.receiverAddress.trim(),
+          city: form.receiverCity.trim(),
+        };
+        patch.recipient = recipient;
+        extra.destination = [recipient.address, recipient.city].filter(Boolean).join(', ');
+      }
+
+      const collectionChanged = baseline
+        ? form.collectionRoute.trim() !== baseline.collectionRoute.trim()
+          || form.collectionDate.trim() !== baseline.collectionDate.trim()
+        : Boolean(form.collectionRoute.trim() || form.collectionDate.trim());
+
+      if (collectionChanged) {
+        patch.collection = {
+          ...(existing.collection || {}),
+          route: form.collectionRoute.trim() || null,
+          date: form.collectionDate.trim() || null,
+        };
+      }
+
+      const itemsChanged = !baseline
+        || form.currency !== baseline.currency
+        || JSON.stringify(form.items) !== JSON.stringify(baseline.items);
+
+      if (itemsChanged) {
+        // Blank rows are dropped rather than written as empty lines.
+        const lines = form.items
+          .map((line) => ({
+            description: line.description.trim(),
+            quantity: Math.max(0, Number(line.quantity) || 0),
+            unitPrice: Math.max(0, Number(line.unitPrice) || 0),
+          }))
+          .filter((line) => line.description.length > 0);
+        const invoiceTotal = lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
+        patch.invoice = { ...(existing.invoice || {}), currency: form.currency, items: lines };
+        patch.pricing = { ...(existing.pricing || {}), currency: form.currency, finalAmount: invoiceTotal };
+      }
+
+      if (!baseline || form.goodsDescription !== baseline.goodsDescription) {
+        extra.goods_description = form.goodsDescription.trim() || null;
+      }
+
+      if (Object.keys(patch).length === 0 && Object.keys(extra).length === 0) {
+        setEditDetails(false);
+        return;
+      }
+
+      await writeMetadata(patch, extra);
       setEditDetails(false);
       Alert.alert('Details saved', 'The collection team and the driver see these straight away.');
     } catch (e: any) {
@@ -671,7 +717,9 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
                   );
                   return;
                 }
-                setForm(formFrom(shipment, collection));
+                const snapshot = formFrom(shipment, collection);
+                setForm(snapshot);
+                setInitialForm(snapshot);
                 setEditDetails(true);
               }}
             >
@@ -784,7 +832,9 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
                   );
                   return;
                 }
-                setForm(formFrom(shipment, collection));
+                const snapshot = formFrom(shipment, collection);
+                setForm(snapshot);
+                setInitialForm(snapshot);
                 setEditDetails(true);
               }}
             >
@@ -902,6 +952,16 @@ export default function ShipmentDetailScreen({ route, navigation }: Props) {
         {/* ── Collection information ── */}
         <Text style={styles.sectionHeading}>Collection information</Text>
         <View style={styles.card}>
+          {(!(shipment as any).collection_period_id || !collection.route || !collection.date || meta.collection?.requiresConfirmation || meta.collection?.routeConfirmationRequired) ? (
+            <View style={styles.raiseBlock}>
+              <Text style={styles.raiseTitle}>Collection info incomplete</Text>
+              <Text style={styles.raiseText}>
+                {!(shipment as any).collection_period_id
+                  ? 'No collection period is assigned. Assign a period or set a published route and date so this booking stays scheduled.'
+                  : 'Route or collection date still needs confirmation.'}
+              </Text>
+            </View>
+          ) : null}
           <Row k="Address" v={pickupAddress(shipment)} multiline />
           <Row k="City" v={ci.city || '—'} />
           <Row k="Postcode" v={ci.postalCode || '—'} />

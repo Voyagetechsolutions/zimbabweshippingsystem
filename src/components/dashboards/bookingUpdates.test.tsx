@@ -65,6 +65,18 @@ describe('customer booking corrections', () => {
       p: expect.objectContaining({ scheduleId: 'schedule', route: 'London', collectionDate: 'October 6th, 2026' }),
     })));
   });
+  it('omits placeholder collection values instead of overwriting them on edit', async () => {
+    delete mocks.shipment.metadata.confirmation;
+    mocks.shipment.metadata.collection = { route: 'To be assigned', date: 'To be confirmed' };
+    render(<EditBookingDialog shipmentId="shipment" open onOpenChange={vi.fn()} />);
+    await screen.findByLabelText('Collection address');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('update_customer_shipment', expect.any(Object)));
+    const payload = mocks.rpc.mock.calls[0][1].p;
+    expect(payload.route).toBeUndefined();
+    expect(payload.collectionDate).toBeUndefined();
+    expect(payload.scheduleId).toBeUndefined();
+  });
   it('shows the cutoff instead of editable fields after delivery starts', async () => {
     mocks.shipment.status = 'Out for Delivery';
     render(<EditBookingDialog shipmentId="shipment" open onOpenChange={vi.fn()} />);

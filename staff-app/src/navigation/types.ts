@@ -4,7 +4,7 @@ export type ShipmentsStackParams = {
   // Shipments are entered through their collection period — bookings open,
   // they fill, the container goes — rather than as one endless list.
   Periods: { mode?: 'shipments' | 'invoices' | 'payments' | 'notes' } | undefined;
-  PeriodShipments: { periodId: string; name?: string };
+  PeriodShipments: { periodId: string; name?: string; unassigned?: boolean };
   PeriodInvoices: { periodId: string; name?: string };
   PeriodPayments: { periodId: string; name?: string };
   PeriodDeliveryNotes: { periodId: string; name?: string };
@@ -107,7 +107,7 @@ export type MenuStackParams = {
   // The same period cards front both shipments and invoices; `mode` decides
   // the title and where a tap goes.
   Periods: { mode?: 'shipments' | 'invoices' | 'payments' | 'notes' } | undefined;
-  PeriodShipments: { periodId: string; name?: string };
+  PeriodShipments: { periodId: string; name?: string; unassigned?: boolean };
   PeriodInvoices: { periodId: string; name?: string };
   PeriodPayments: { periodId: string; name?: string };
   PeriodDeliveryNotes: { periodId: string; name?: string };

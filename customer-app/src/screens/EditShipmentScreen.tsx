@@ -17,6 +17,13 @@ import { longDate, ordinalDate, isoDay } from '../lib/format';
 import { useBusinessConfig } from '../lib/businessConfig';
 import { receiverOnlyEdit, receiverEditClosed } from '../lib/bookingEditPolicy';
 
+const PLACEHOLDER_TEXT = /^(to be (confirmed|assigned)|not (set|assigned)|tbc|n\/?a|none|unknown|-|—)$/i;
+const cleanCollectionValue = (value: unknown): string | undefined => {
+  const text = String(value ?? '').trim();
+  if (!text || PLACEHOLDER_TEXT.test(text)) return undefined;
+  return text;
+};
+
 export default function EditShipmentScreen() {
   const navigation = useNavigation<any>();
   const initializedId=useRef<string|null>(null);
@@ -97,10 +104,26 @@ export default function EditShipmentScreen() {
     setBusy(true);
     const origin = `${sender.country || 'United Kingdom'}: ${sender.address || ''}, ${sender.city || ''} ${sender.postalCode || ''}`;
     const destination = `${recipient.address || ''}, ${recipient.city || ''}`;
+    const routeVal = cleanCollectionValue(collection.route);
+    const dateVal = cleanCollectionValue(collection.date);
+    const scheduleVal = cleanCollectionValue(collection.scheduleId);
     try {
     const { data, error } = receiverOnly
       ? await supabase.rpc('update_customer_receiver', { p_shipment_id: id, p: { name: recipient.name, phone: recipient.phone } })
-      : await supabase.rpc('update_customer_shipment', { p_shipment_id: id, p: { ...details, sender, recipient, route: collection.route, collectionDate: collection.date, scheduleId: collection.scheduleId, paymentMethod, origin, destination } });
+      : await supabase.rpc('update_customer_shipment', {
+        p_shipment_id: id,
+        p: {
+          ...details,
+          sender,
+          recipient,
+          ...(routeVal ? { route: routeVal } : {}),
+          ...(dateVal ? { collectionDate: dateVal } : {}),
+          ...(scheduleVal ? { scheduleId: scheduleVal } : {}),
+          paymentMethod,
+          origin,
+          destination,
+        },
+      });
     if(error)throw error;
     if(!data?.id)throw new Error('The booking was not updated. Please try again.');
     if(Platform.OS==='web'){window.alert('Booking updated. Your saved details will appear when you return.');navigation.goBack();}

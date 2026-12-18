@@ -949,6 +949,11 @@ const ShipmentManagementTab = () => {
                     <TableCell>
                       <div className="flex items-center gap-2">
                         {renderStatusBadge(shipment.status)}
+                        {!shipment.collection_period_id && (
+                          <Badge variant="outline" className="border-amber-400 bg-amber-50 text-amber-800 text-[10px]">
+                            No period
+                          </Badge>
+                        )}
                         {shipment.status === 'Delivered' && (
                           <Tooltip>
                             <TooltipTrigger asChild>

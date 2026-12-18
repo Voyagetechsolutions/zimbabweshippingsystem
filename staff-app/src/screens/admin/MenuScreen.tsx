@@ -33,10 +33,8 @@ const SECTIONS: { title: string; data: Item[] }[] = [
     title: 'Operations',
     data: [
       { label: 'Manual Booking', icon: 'add-circle-outline', to: 'ManualBooking' },
-      // Opens inside the More stack rather than switching to the Shipments
-      // tab: jumping tabs is what made Back land somewhere the user had not
-      // come from.
-      { label: 'All Shipments', icon: 'cube-outline', to: 'Periods' },
+      { label: 'All Shipments', icon: 'cube-outline', to: 'AllShipments' },
+      { label: 'Collection Periods', icon: 'calendar-outline', to: 'Periods' },
       // The office delivery notes, filed under the period that collected them,
       // exactly like the shipments and the invoices.
       { label: 'Delivery Notes', icon: 'document-text-outline', to: 'Periods', params: { mode: 'notes' } },
@@ -88,8 +86,8 @@ export default function MenuScreen({ navigation }: Props) {
       ...section,
       data: section.data.filter((item) => {
         if (region) return (
-          item.to === 'ManualBooking' || item.to === 'Periods' || item.to === 'Customers'
-          || item.to === 'CustomQuotes' || item.to === 'Account'
+          item.to === 'ManualBooking' || item.to === 'AllShipments' || item.to === 'Periods'
+          || item.to === 'Customers' || item.to === 'CustomQuotes' || item.to === 'Account'
         );
         if (item.superOnly && !isSuperAdmin) return false;
         if (item.finance && !canAccessFinance) return false;

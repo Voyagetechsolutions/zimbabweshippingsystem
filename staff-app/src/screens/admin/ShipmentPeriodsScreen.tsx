@@ -46,6 +46,8 @@ export type PeriodSummary = {
   byCurrency?: Array<{ currency: string; invoiced: number; paid: number; outstanding: number }>;
 };
 
+export const UNASSIGNED_PERIOD_ID = '__unassigned__';
+
 const symbolFor = (currency: string) => (currency === 'EUR' ? '€' : '£');
 
 /**
@@ -67,13 +69,21 @@ export default function ShipmentPeriodsScreen() {
     : mode === 'notes' ? 'Delivery notes'
     : 'Shipments';
   const [periods, setPeriods] = useState<PeriodSummary[]>([]);
+  const [unassignedCount, setUnassignedCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
-    const { data, error: rpcError } = await supabase.rpc('collection_period_summary');
+    const [{ data, error: rpcError }, { data: unassignedRows, error: unassignedError }] = await Promise.all([
+      supabase.rpc('collection_period_summary'),
+      supabase
+        .from('shipments')
+        .select('id,status,metadata')
+        .is('collection_period_id', null)
+        .is('deleted_at', null),
+    ]);
     if (rpcError) {
       setError(isMissingBackend(rpcError)
         ? 'This app is newer than the database. Ask the office to run the setup.'
@@ -82,6 +92,14 @@ export default function ShipmentPeriodsScreen() {
       setError(String((data as any).error));
     } else {
       setPeriods(Array.isArray(data) ? (data as PeriodSummary[]) : []);
+    }
+    if (!unassignedError && Array.isArray(unassignedRows)) {
+      const bookings = unassignedRows.filter((row: any) =>
+        String(row.status || '').toLowerCase() !== 'invoice only'
+        && row.metadata?.recordType !== 'invoice_only');
+      setUnassignedCount(bookings.length);
+    } else {
+      setUnassignedCount(0);
     }
     setLoading(false);
     setRefreshing(false);
@@ -114,7 +132,22 @@ export default function ShipmentPeriodsScreen() {
       <View style={styles.header}>
         <View style={styles.headerRow}>
           <BackButton style={styles.headerBack} />
-          <Text style={styles.title}>{heading}</Text>
+          <Text style={[styles.title, { flex: 1 }]}>{heading}</Text>
+          {mode === 'shipments' ? (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.allBtn}
+              onPress={() => {
+                const routeNames = (navigation.getState?.()?.routeNames || []) as string[];
+                if (routeNames.includes('ShipmentsList')) navigation.navigate('ShipmentsList');
+                else if (routeNames.includes('AllShipments')) navigation.navigate('AllShipments');
+                else navigation.getParent()?.navigate('Shipments', { screen: 'ShipmentsList' });
+              }}
+            >
+              <Ionicons name="layers-outline" size={15} color={colors.primary} />
+              <Text style={styles.allBtnText}>All shipments</Text>
+            </Pressable>
+          ) : null}
         </View>
         <Text style={styles.subtitle}>
           {live.length} collection period{live.length === 1 ? '' : 's'} with bookings
@@ -126,6 +159,34 @@ export default function ShipmentPeriodsScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
       >
         {error ? <View style={styles.notice}><Text style={styles.noticeText}>{error}</Text></View> : null}
+
+        {unassignedCount > 0 && mode === 'shipments' ? (
+          <Pressable
+            accessibilityRole="button"
+            style={[styles.card, styles.unassignedCard]}
+            onPress={() => navigation.navigate('PeriodShipments', {
+              periodId: UNASSIGNED_PERIOD_ID,
+              name: 'Unassigned shipments',
+              unassigned: true,
+            })}
+          >
+            <View style={styles.cardHead}>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="warning-outline" size={17} color={colors.amber} />
+                  <Text style={[styles.cardTitle, { color: colors.amber }]}>Unassigned shipments</Text>
+                </View>
+                <Text style={styles.cardMeta}>
+                  Missing collection period — tap to review or assign a period
+                </Text>
+              </View>
+              <View style={[styles.countPill, { backgroundColor: colors.amberSoft }]}>
+                <Text style={[styles.countValue, { color: colors.amber }]}>{unassignedCount}</Text>
+                <Text style={[styles.countLabel, { color: colors.amber }]}>UNASSIGNED</Text>
+              </View>
+            </View>
+          </Pressable>
+        ) : null}
 
         {live.map((period) => {
           const settled = period.shipments > 0 ? period.cleared / period.shipments : 0;
@@ -248,6 +309,9 @@ const styles = StyleSheet.create({
   notice: { backgroundColor: colors.amberSoft, borderRadius: radius.md, padding: spacing.sm },
   noticeText: { color: colors.amber, fontSize: 13 },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm, ...shadow },
+  unassignedCard: { borderWidth: 1, borderColor: colors.amberBorder, backgroundColor: colors.amberSoft },
+  allBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, height: 34, borderRadius: radius.sm, backgroundColor: colors.primarySoft },
+  allBtnText: { fontSize: 12, fontWeight: '800', color: colors.primary },
   cardQuiet: { opacity: 0.72 },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   cardTitle: { fontSize: 16.5, fontWeight: '800', color: colors.text },
