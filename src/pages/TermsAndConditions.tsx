@@ -88,6 +88,7 @@ const TermsAndConditions = () => (
           only where permitted and includes a way to opt out.
         </p>
         <h2>9. Loyalty Program</h2>
+        <p>Coming soon. Enrolment and rewards open when the programme launches.</p>
         <p>Joining is optional and available to registered customers with a verified account. Show your loyalty card at collection. One stamp is recorded per shipment when your card is scanned for that shipment and the collection is confirmed. Duplicate scans, uncollected shipments and cancelled shipments do not earn stamps.</p>
         <p>Five stamps unlock 20% off eligible shipping charges on the next qualifying scanned shipment. Pay the full amount in a single verified advance payment or in cash at collection. A deposit or instalment does not qualify. Taxes, duties, add-ons and other fees are excluded from the discount. The reward cannot be combined with referral credit or another promotion. If the next scanned shipment does not qualify, the reward is available for a later qualifying shipment. Your stamp count starts again when you use the reward.</p>
         <p>If you already paid the full price in advance, we reconcile the discount with the original payment after collection. Contact Accounts with your shipment reference if you have a question about a reward, refund or missing stamp.</p>

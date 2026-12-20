@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, Pressable, Text, View, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useAppTheme } from '../context/ThemeContext';
@@ -10,7 +12,32 @@ import { colors } from '../theme';
 type Activity = { date: string; kind: 'stamp' | 'redeemed' | 'carried'; reference: string; amount: number; currency: string; reversed: boolean; refundPending: boolean };
 type Card = { joined: boolean; qr?: string; seen?: boolean; stamps?: number; ready?: boolean; history?: Activity[] };
 
-export default function LoyaltyScreen({ navigation }: { navigation: { navigate: (name: string) => void } }) {
+type Props = { navigation: { navigate: (name: string) => void } };
+
+export default function LoyaltyScreen({ navigation }: Props) {
+  const { palette } = useAppTheme();
+  const [available, setAvailable] = useState(false);
+  useFocusEffect(useCallback(() => {
+    let current = true;
+    setAvailable(false);
+    void supabase.rpc('loyalty_program_available').then(({ data, error }) => {
+      if (current) setAvailable(!error && data === true);
+    }, () => undefined);
+    return () => { current = false; };
+  }, []));
+
+  if (available) return <ActiveLoyaltyCard navigation={navigation} />;
+
+  return <SafeAreaView edges={['bottom']} style={[styles.comingSoon, { backgroundColor: palette.bg }]}>
+    <View style={[styles.gift, { backgroundColor: palette.greenSoft }]} accessible={false}>
+      <Ionicons name="gift-outline" size={34} color={palette.green} />
+    </View>
+    <Text accessibilityRole="header" style={[styles.title, { color: palette.text }]}>Coming soon</Text>
+    <Text style={[styles.teaser, { color: palette.textMuted }]}>The Loyalty Program will be available here when it launches.</Text>
+  </SafeAreaView>;
+}
+
+function ActiveLoyaltyCard({ navigation }: Props) {
   const { session } = useAuth();
   const { palette } = useAppTheme();
   const [card, setCard] = useState<Card | null>(null);
@@ -65,6 +92,9 @@ export default function LoyaltyScreen({ navigation }: { navigation: { navigate: 
 }
 
 const styles = StyleSheet.create({
+  comingSoon: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14 },
+  gift: { width: 68, height: 68, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  teaser: { maxWidth: 280, lineHeight: 22, textAlign: 'center' },
   content: { padding: 20, gap: 16 }, title: { fontSize: 26, fontWeight: '800' },
   help: { backgroundColor: '#19382e', borderRadius: 16, padding: 18, gap: 10 }, helpText: { color: '#d8e9df', lineHeight: 21 },
   helpTitle: { color: 'white', fontWeight: '800', fontSize: 17 }, card: { backgroundColor: '#102b25', borderRadius: 22, padding: 22, gap: 14, alignItems: 'center' },
