@@ -317,7 +317,7 @@ const baseStyles = StyleSheet.create({
   helloSub: { fontSize: 13, color: '#bcd6c6', marginTop: 2 },
   bell: { backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: radius.pill, padding: 9 },
   hero: { height: 150, marginTop: spacing.lg, justifyContent: 'flex-end' },
-  heroShade: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(5, 20, 12, 0.42)', borderRadius: radius.lg },
+  heroShade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5, 20, 12, 0.42)', borderRadius: radius.lg },
   heroInner: { padding: spacing.lg },
   heroKicker: { color: '#ffe89a', fontSize: 12, fontWeight: '700' },
   heroTitle: { color: colors.white, fontSize: 22, fontWeight: '900', lineHeight: 26, marginTop: 2 },

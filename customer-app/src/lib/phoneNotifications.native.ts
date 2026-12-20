@@ -74,7 +74,7 @@ export async function clearPhoneNotificationsOnSignOut() {
 export function listenForPhoneNotification(open: (id: string) => void) {
   if (!supportsPhoneNotifications) return () => {};
   const handle = (response: Notifications.NotificationResponse | null) => {
-    const id = response?.notification.request.content.data.notificationId;
+    const id = response?.notification.request.content.data?.notificationId;
     if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return;
     Notifications.clearLastNotificationResponse();
     open(id);

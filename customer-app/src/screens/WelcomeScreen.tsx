@@ -95,7 +95,7 @@ export default function WelcomeScreen({ onDone }: { onDone: (startAuth: boolean)
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.ink },
-  shade: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(6, 14, 9, 0.45)' },
+  shade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(6, 14, 9, 0.45)' },
   slideContent: { flex: 1, padding: spacing.xl },
   logo: { width: 72, height: 72, alignSelf: 'flex-start' },
   textBlock: { paddingBottom: 120 },

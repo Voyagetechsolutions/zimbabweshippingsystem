@@ -320,7 +320,7 @@ const baseStyles = StyleSheet.create({
   hint: { fontSize: 12, color: colors.textMuted, marginTop: 6, lineHeight: 17 },
   codeRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:8},code:{fontSize:22,fontWeight:'900',letterSpacing:4},
   banner: { height: 130, marginBottom: spacing.md, justifyContent: 'flex-end' },
-  bannerShade: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(5, 20, 12, 0.45)', borderRadius: radius.lg },
+  bannerShade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5, 20, 12, 0.45)', borderRadius: radius.lg },
   bannerInner: { padding: spacing.lg },
   bannerTitle: { color: colors.white, fontSize: 21, fontWeight: '900' },
   bannerSub: { color: '#dbe7de', fontSize: 13, fontWeight: '600', marginTop: 2 },

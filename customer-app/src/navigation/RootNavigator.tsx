@@ -139,7 +139,7 @@ export default function RootNavigator() {
 
 const styles = StyleSheet.create({
   splash: { flex: 1, backgroundColor: colors.ink },
-  splashShade: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(6, 14, 9, 0.45)' },
+  splashShade: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(6, 14, 9, 0.45)' },
   splashInner: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
   splashLogo: { width: 150, height: 150 },
   splashTagline: { color: colors.white, fontSize: 20, fontWeight: '800', textAlign: 'center', marginTop: 18, lineHeight: 27 },

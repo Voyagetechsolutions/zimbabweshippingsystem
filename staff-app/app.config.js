@@ -21,6 +21,7 @@ module.exports = {
       backgroundColor: '#03162f',
     },
     plugins: [
+      ['expo-build-properties', { ios: { enableSceneSupport: true } }],
       'expo-sqlite',
       ['react-native-maps', { androidGoogleMapsApiKey: googleMapsApiKey }],
       'expo-font',
@@ -54,6 +55,7 @@ module.exports = {
       ],
     ],
     ios: {
+      deploymentTarget: '16.4',
       supportsTablet: false,
       bundleIdentifier: 'com.zimbabweshipping.staff',
       icon: './assets/staff-icon-ios-1024.png',
