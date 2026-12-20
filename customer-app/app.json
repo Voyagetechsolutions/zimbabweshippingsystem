@@ -7,7 +7,6 @@
     "orientation": "portrait",
     "icon": "./assets/icon-square.png",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "experiments": { "tsconfigPaths": false },
     "splash": {
       "image": "./assets/splash-icon.png",
@@ -15,6 +14,7 @@
       "backgroundColor": "#10130F"
     },
     "plugins": [
+      ["expo-build-properties", { "ios": { "enableSceneSupport": true } }],
       "expo-apple-authentication",
       [
         "expo-image-picker",
@@ -27,6 +27,7 @@
       "expo-web-browser"
     ],
     "ios": {
+      "deploymentTarget": "16.4",
       "supportsTablet": false,
       "bundleIdentifier": "com.voyagetech.zimbabweshipphing",
       "buildNumber": "10",
