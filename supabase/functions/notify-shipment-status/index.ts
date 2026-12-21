@@ -1,3 +1,4 @@
+import { blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -10,6 +11,8 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const readOnly = await blockStaffWrite(req, corsHeaders);
+  if (readOnly) return readOnly;
 
   try {
     const { phone_number, tracking_number, status } = await req.json();

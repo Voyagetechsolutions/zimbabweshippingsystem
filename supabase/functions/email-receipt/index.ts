@@ -1,3 +1,4 @@
+import { blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 import { serve } from "https://deno.land/std@0.170.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { Resend } from "npm:resend@2.0.0";
@@ -38,6 +39,8 @@ serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+  const readOnly = await blockStaffWrite(req, corsHeaders);
+  if (readOnly) return readOnly;
 
   try {
     // Initialize Supabase client with service role key to bypass RLS

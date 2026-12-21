@@ -1,3 +1,4 @@
+import { blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "npm:resend@2.0.0";
@@ -23,6 +24,8 @@ const handler = async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+  const readOnly = await blockStaffWrite(req, corsHeaders);
+  if (readOnly) return readOnly;
 
   try {
     const { email, phone_number, quoted_amount, item_description, admin_notes }: QuoteEmailRequest = await req.json();

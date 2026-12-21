@@ -1,4 +1,4 @@
-import { blockDuringMaintenance } from "../_shared/maintenanceAccess.ts";
+import { blockDuringMaintenance, blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import { enforceAiRateLimit } from "../_shared/rateLimit.ts";
@@ -345,6 +345,8 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const maintenance = await blockDuringMaintenance(req, corsHeaders);
   if (maintenance) return maintenance;
+  const readOnly = await blockStaffWrite(req, corsHeaders);
+  if (readOnly) return readOnly;
 
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 

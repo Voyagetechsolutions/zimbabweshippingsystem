@@ -1,3 +1,4 @@
+import { blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import postgres from "https://deno.land/x/postgresjs@v3.4.5/mod.js";
@@ -196,6 +197,8 @@ async function requireAdmin(req: Request) {
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  const readOnly = await blockStaffWrite(req, corsHeaders);
+  if (readOnly) return readOnly;
 
   try {
     const body = await req.json().catch(() => ({}));

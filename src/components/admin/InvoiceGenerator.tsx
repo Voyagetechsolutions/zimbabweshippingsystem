@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Download, Send, Loader2, CheckCircle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { supabase } from '@/integrations/supabase/client';
 
 interface InvoiceData {
   invoiceNumber: string;
@@ -167,12 +168,15 @@ const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       reader.readAsDataURL(pdfBlob);
       const pdfBase64 = await base64Promise;
 
-      // Call edge function to send email
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Sign in again to send invoices.');
+
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-invoice-email`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+          'Authorization': `Bearer ${session.access_token}`,
+          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
         },
         body: JSON.stringify({
           to: invoiceData.customerEmail,

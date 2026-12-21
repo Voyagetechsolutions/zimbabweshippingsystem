@@ -1,4 +1,4 @@
-import { blockDuringMaintenance } from "../_shared/maintenanceAccess.ts";
+import { blockDuringMaintenance, blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 // Fills in coordinates so the driver map has pins.
 //
 // Two targets, chosen with `target` in the request body:
@@ -252,6 +252,8 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const maintenance = await blockDuringMaintenance(req, corsHeaders);
   if (maintenance) return maintenance;
+  const readOnly = await blockStaffWrite(req, corsHeaders);
+  if (readOnly) return readOnly;
 
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {

@@ -1,3 +1,4 @@
+import { blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
@@ -25,6 +26,8 @@ const handler = async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+  const readOnly = await blockStaffWrite(req, corsHeaders);
+  if (readOnly) return readOnly;
 
   try {
     const apiKey = Deno.env.get("BREVO_API_KEY");

@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 import postgres from "https://deno.land/x/postgresjs@v3.4.5/mod.js";
 
@@ -72,6 +73,8 @@ serve(async (req) => {
     const sql = postgres(SUPABASE_DB_URL, { prepare: false });
     try {
       if (action === "setup") {
+        const readOnly = await blockStaffWrite(req, corsHeaders);
+        if (readOnly) return readOnly;
         if (!SETUP_SQL.trim()) {
           return json({ error: "SETUP_SQL is empty — run tools/embed-schema-setup-sql.cjs and redeploy" }, 500);
         }

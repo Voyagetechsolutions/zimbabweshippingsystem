@@ -1,4 +1,4 @@
-import { blockDuringMaintenance } from "../_shared/maintenanceAccess.ts";
+import { blockDuringMaintenance, blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@12.13.0?target=deno";
@@ -27,6 +27,8 @@ serve(async (req) => {
   }
   const maintenance = await blockDuringMaintenance(req, corsHeaders);
   if (maintenance) return maintenance;
+  const readOnly = await blockStaffWrite(req, corsHeaders);
+  if (readOnly) return readOnly;
 
 
   try {

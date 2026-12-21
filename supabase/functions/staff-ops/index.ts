@@ -1,4 +1,4 @@
-import { blockDuringMaintenance } from "../_shared/maintenanceAccess.ts";
+import { blockDuringMaintenance, blockStaffWrite } from "../_shared/maintenanceAccess.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import postgres from "https://deno.land/x/postgresjs@v3.4.5/mod.js";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
@@ -111,6 +111,8 @@ serve(async (req) => {
     // Admin-only staff invitation: the invite email comes from Supabase Auth;
     // no password is ever handled or stored here.
     if (body.action === "invite_staff") {
+      const readOnly = await blockStaffWrite(req, corsHeaders);
+      if (readOnly) return readOnly;
       // The caller was already verified as an admin by requireAdmin above.
       const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
       const email = String(body.email || "").trim().toLowerCase();

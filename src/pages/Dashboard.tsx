@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useWorkspaceRole } from '@/utils/useWorkspaceRole';
 import type { WorkspaceRpc } from '@/utils/useAdminWorkspace';
+import StaffReadOnlyNotice from '@/components/dashboards/StaffReadOnlyNotice';
 
 const workspaceRpc: WorkspaceRpc = (name, args) => supabase.rpc(name as never, args as never);
 const AdminWorkspace = lazy(() => import('@/components/admin/AdminWorkspace'));
@@ -84,6 +85,7 @@ const Dashboard = () => {
   </div>;
   if (workspace.role && (workspace.role !== 'Company' || companyToolsFor !== user.id)) {
     return <Suspense fallback={<DashboardSpinner label="Loading your workspace…" />}>
+      <StaffReadOnlyNotice key={user.id} />
       <AdminWorkspace key={`${user.id}-${workspace.role}`} role={workspace.role}
         openCompanyTools={workspace.role === 'Company' ? () => setCompanyToolsFor(user.id) : undefined} />
     </Suspense>;
@@ -91,6 +93,7 @@ const Dashboard = () => {
   if (staffRole === 'admin') {
     return (
       <Suspense fallback={<DashboardSpinner label="Loading the admin dashboard..." />}>
+        <StaffReadOnlyNotice key={user.id} />
         {workspace.role === 'Company' && <div className="border-b p-2">
           <Button variant="outline" onClick={() => setCompanyToolsFor(null)}>Back to Company Admin</Button>
         </div>}
@@ -101,6 +104,7 @@ const Dashboard = () => {
   if (staffRole === 'finance') {
     return (
       <Suspense fallback={<DashboardSpinner label="Loading the finance dashboard..." />}>
+        <StaffReadOnlyNotice key={user.id} />
         <FinanceDashboardContent />
       </Suspense>
     );
@@ -108,6 +112,7 @@ const Dashboard = () => {
   if (staffRole === 'driver') {
     return (
       <Suspense fallback={<DashboardSpinner label="Loading your driver dashboard..." />}>
+        <StaffReadOnlyNotice key={user.id} />
         <DriverDashboardContent />
       </Suspense>
     );
