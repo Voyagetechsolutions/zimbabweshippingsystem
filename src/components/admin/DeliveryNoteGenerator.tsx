@@ -359,36 +359,35 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
         }}
       >
         {/* â”€â”€ Header â”€â”€ */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '32px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '22px' }}>
           {/* Logo */}
           <img
             src="/logo.png"
             alt="Zimbabwe Shipping"
             crossOrigin="anonymous"
-            style={{ height: '80px', width: 'auto' }}
+            style={{ height: '96px', width: 'auto', objectFit: 'contain' }}
           />
           {/* Title block */}
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '28px', fontWeight: 'bold', letterSpacing: '1px', marginBottom: '8px' }}>
+            <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#173f5b', letterSpacing: '0.5px', marginBottom: '8px' }}>
               DELIVERY NOTE
             </div>
             <div style={{ fontSize: '12px', color: '#444', lineHeight: '1.6' }}>
               <div>Customer Reference: <strong style={{ fontSize: '16px', color: '#111' }}>{refNumber || '—'}</strong></div>
-              <div>Date: <strong>{docDate}</strong></div>
-              {deliveryDate && <div>Delivery Date: <strong>{deliveryDate}</strong></div>}
+              
             </div>
-            {qrDataUrl && <img src={qrDataUrl} alt={`Collection QR ${refNumber}`} style={{ width: '104px', height: '104px', marginTop: '8px', marginLeft: 'auto' }} />}
+            
           </div>
         </div>
 
         {/* â”€â”€ Divider â”€â”€ */}
-        <div style={{ borderTop: '2px solid #111', marginBottom: '24px' }} />
+        <div style={{ borderTop: '3px solid #2b6f9e', marginBottom: '24px' }} />
 
         {/* â”€â”€ Shipper / Recipient â”€â”€ */}
-        <div style={{ display: 'flex', gap: '40px', marginBottom: '32px' }}>
+        <div style={{ display: 'flex', gap: '32px', marginBottom: '30px' }}>
           {/* Shipper */}
           <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 'bold', fontSize: '13px', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+            <div style={{ fontWeight: 'bold', fontSize: '12px', color: '#2b6f9e', marginBottom: '10px', paddingBottom: '8px', borderBottom: '1px solid #cbd5dc', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               SHIPPER:
             </div>
             <div style={{ lineHeight: '1.7', color: '#222' }}>
@@ -439,7 +438,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
         {/* â”€â”€ Items â€” no prices anywhere on a delivery note â”€â”€ */}
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
           <thead>
-            <tr style={{ backgroundColor: '#2563eb', color: '#fff' }}>
+            <tr style={{ backgroundColor: '#236fa3', color: '#fff' }}>
               <th style={{ padding: '10px 12px', textAlign: 'left', width: '40px' }}>#</th>
               <th style={{ padding: '10px 12px', textAlign: 'left', width: '160px' }}>Item</th>
               <th style={{ padding: '10px 12px', textAlign: 'left' }}>Description</th>
@@ -465,10 +464,8 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           </tbody>
         </table>
 
-        <div style={{ marginTop: '16px', borderTop: '1px solid #ddd', paddingTop: '16px', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#888' }}>
-          <span>Zimbabwe Shipping â€” Ireland Branch</span>
-          <span>Tracking: {tracking}</span>
-          <span>Generated: {format(new Date(), 'dd/MM/yyyy HH:mm')}</span>
+        <div style={{ marginTop: '28px', borderTop: '1px solid #ddd', paddingTop: '12px', display: 'flex', justifyContent: 'flex-start', fontSize: '11px', color: '#888' }}>
+          <span>Zimbabwe Shipping | Tshakmo Removals</span>
         </div>
       </div>
     );
