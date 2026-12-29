@@ -384,11 +384,11 @@ const InvoiceNoteWizard: React.FC<Props> = ({
             {/* Identity */}
             <section className="rounded-lg border p-3 space-y-3">
               <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Reference
+                Customer Reference
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <label className="space-y-1 sm:col-span-2">
-                  <span className="text-xs text-muted-foreground">Delivery Note #</span>
+                  <span className="text-xs text-muted-foreground">Customer Reference</span>
                   <Input
                     className={fieldClass(flaggedFields, 'reference')}
                     value={draft.reference}
@@ -528,29 +528,6 @@ const InvoiceNoteWizard: React.FC<Props> = ({
                 </div>
               </section>
 
-              <section className={`rounded-lg border p-3 space-y-2 ${fieldClass(flaggedFields, 'paid')}`}>
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">PAID stamp</h4>
-                {/* The whole row is the tap target: a 16px box is not something
-                    to ask a phone user to hit for the paid/unpaid decision. */}
-                <label className="flex items-center gap-2 text-sm cursor-pointer py-1.5">
-                  <input
-                    type="checkbox"
-                    className="h-5 w-5"
-                    checked={draft.paid}
-                    onChange={(e) => patch({ paid: e.target.checked })}
-                  />
-                  Print the red PAID stamp
-                </label>
-                <label className="space-y-1 block">
-                  <span className="text-xs text-muted-foreground">Balance due as printed</span>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={draft.balanceDue ?? ''}
-                    onChange={(e) => patch({ balanceDue: e.target.value === '' ? null : Number(e.target.value) })}
-                  />
-                </label>
-              </section>
             </div>
 
             {/* Manifest */}

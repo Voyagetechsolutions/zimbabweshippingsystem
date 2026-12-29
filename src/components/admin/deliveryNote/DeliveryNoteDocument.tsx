@@ -8,7 +8,6 @@ import type { DeliveryNoteDraft } from '@/lib/deliveryNote/types';
 // carries the app's CSS with it.
 
 const BLUE = '#1a73c1';
-const STAMP_RED = '#c8102e';
 
 interface Props {
   draft: DeliveryNoteDraft;
@@ -95,7 +94,7 @@ const DeliveryNoteDocument = React.forwardRef<HTMLDivElement, Props>(({ draft },
             DELIVERY NOTE
           </h1>
           <div style={{ fontSize: '14px', fontWeight: 'bold', marginTop: '8px' }}>
-            Delivery Note #: {draft.reference || '—'}
+            Customer Reference: {draft.reference || '—'}
           </div>
           {draft.date && (
             <div style={{ fontSize: '12px', color: '#555', marginTop: '4px' }}>
@@ -175,27 +174,6 @@ const DeliveryNoteDocument = React.forwardRef<HTMLDivElement, Props>(({ draft },
         </tbody>
       </table>
 
-      {/* Stamp band. Reserved whether or not it prints, so a paid and an unpaid
-          note of the same length come out the same height. */}
-      <div style={{ minHeight: '74px', display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
-        {draft.paid && (
-          <div
-            style={{
-              border: `3px solid ${STAMP_RED}`,
-              color: STAMP_RED,
-              fontSize: '30px',
-              fontWeight: 'bold',
-              padding: '6px 26px',
-              transform: 'rotate(-6deg)',
-              borderRadius: '8px',
-              letterSpacing: '2px',
-            }}
-          >
-            PAID
-          </div>
-        )}
-      </div>
-
       <div
         style={{
           borderTop: '1px solid #ddd',
@@ -208,7 +186,6 @@ const DeliveryNoteDocument = React.forwardRef<HTMLDivElement, Props>(({ draft },
         }}
       >
         <span>Zimbabwe Shipping / Tshakmo Removals</span>
-        <span>Invoice: {draft.invoiceNumber || '—'}</span>
       </div>
     </div>
   );
