@@ -173,131 +173,91 @@ export function buildDeliveryNoteHtml(shipment: Shipment, extras?: {
   collection?: DocumentCollection | null;
 }): string {
   const m: any = shipment.metadata || {};
-  /**
-   * Hand-corrections staff made to the note, from `metadata.deliveryNoteOverrides`.
-   *
-   * The same field the website's delivery-note editor has always written, so a
-   * note corrected on either side reads the same on both. Anything left unset
-   * falls through to the generated value.
-   */
   const edits: any = m.deliveryNoteOverrides || {};
   const senderBase = m.sender || m.senderDetails || {};
   const recipientBase = m.recipient || m.recipientDetails || {};
   const sender = {
     ...senderBase,
-    name: edits.senderName || senderBase.name || `${senderBase.firstName || ''} ${senderBase.lastName || ''}`.trim(),
-    phone: edits.senderPhone || senderBase.phone,
-    address: edits.senderAddress || senderBase.address,
+    name: edits.senderName ?? senderBase.name ?? [senderBase.firstName, senderBase.lastName].filter(Boolean).join(' '),
+    phone: edits.senderPhone ?? senderBase.phone,
+    address: edits.senderAddress ?? senderBase.address,
   };
   const recipient = {
     ...recipientBase,
-    name: edits.recipientName || recipientBase.name,
-    phone: edits.recipientPhone || recipientBase.phone,
-    address: edits.recipientAddress || recipientBase.address,
+    name: edits.recipientName ?? recipientBase.name ?? [recipientBase.firstName, recipientBase.lastName].filter(Boolean).join(' '),
+    phone: edits.recipientPhone ?? recipientBase.phone,
+    address: edits.recipientAddress ?? recipientBase.address,
   };
-  const collection = m.collection || {};
-  const note = extras?.deliveryNote || {};
-  const deliveryConfirmation = m.deliveryConfirmation || {};
-  const collectionConfirmation = m.collectionConfirmation || {};
-  const addresses: any[] = Array.isArray(m.deliveryAddresses) ? m.deliveryAddresses : [];
-  const description = (shipment as any).goods_description || m.shipment?.description || '';
-  const correction = (shipment as any).driver_description_correction || m.driverDescriptionCorrection?.text || '';
-  const doorToDoor = addresses.length > 0 || Boolean(m.pricing?.doorDelivery);
+  const ship = m.shipment || m.shipmentDetails || {};
   const invoice = m.invoice || {};
-  const { total } = invoiceTotals(invoice);
-
-  const extraAddresses = addresses.slice(doorToDoor && addresses.length ? 1 : 0);
-
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head>
-  <body style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#111;background:#fff;padding:40px 48px">
-    ${headerHtml('DELIVERY NOTE', `
-      <div>Ref #: <strong style="font-size:16px;color:#111">${esc(edits.refNumber || note.note_number || m.deliveryNote?.number || `DN-${shipment.customer_reference || shipment.tracking_number || ''}`)}</strong></div>
-      <div>Customer Ref: <strong>${esc(shipment.customer_reference || '')}</strong></div>
-      <div>Tracking #: <strong>${esc(edits.tracking || shipment.tracking_number || '')}</strong></div>
-      <div>Date: <strong>${esc(edits.date ? new Date(`${edits.date}T12:00:00`).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB'))}</strong></div>
-      ${edits.deliveryDate ? `<div>Delivery Date: <strong>${esc(new Date(`${edits.deliveryDate}T12:00:00`).toLocaleDateString('en-GB'))}</strong></div>` : ''}`)}
-    <div style="display:flex;gap:40px;margin-bottom:24px">
-      <div style="flex:1">
-        <div style="font-weight:bold;font-size:13px;margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px">SHIPPER:</div>
-        <div style="line-height:1.7;color:#222">
-          <div style="font-weight:600">${esc(sender.name || `${sender.firstName || ''} ${sender.lastName || ''}`.trim())}</div>
-          ${sender.phone ? `<div>${esc(sender.phone)}</div>` : ''}
-          ${sender.address ? `<div>${esc(sender.address)}</div>` : ''}
-          ${sender.city ? `<div>${esc(sender.city)} ${esc(sender.postalCode || '')}</div>` : ''}
-          ${sender.country ? `<div>${esc(sender.country)}</div>` : ''}
-        </div>
-      </div>
-      <div style="flex:1">
-        <div style="font-weight:bold;font-size:13px;margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px">RECIPIENT:</div>
-        <div style="line-height:1.7;color:#222">
-          <div style="font-weight:600">${esc(recipient.name || '')}</div>
-          ${recipient.phone ? `<div>${esc(recipient.phone)}</div>` : ''}
-          ${recipient.address ? `<div>${esc(recipient.address)}</div>` : ''}
-          ${recipient.city ? `<div>${esc(recipient.city)}</div>` : ''}
-        </div>
-      </div>
-    </div>
-    ${extraAddresses.length ? `<div style="margin-bottom:24px">
-      <div style="font-weight:bold;font-size:13px;margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px;color:#2563eb">ADDITIONAL DELIVERY ADDRESSES:</div>
-      ${extraAddresses.map((addr, i) => `<div style="padding:12px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;line-height:1.6;font-size:12px;margin-bottom:8px">
-        <div style="font-weight:600;margin-bottom:4px;color:#2563eb">Address #${i + 2}</div>
-        ${addr.recipientName || addr.name ? `<div style="font-weight:500">${esc(addr.recipientName || addr.name)}</div>` : ''}
-        ${addr.recipientPhone || addr.phone ? `<div>${esc(addr.recipientPhone || addr.phone)}</div>` : ''}
-        ${addr.address ? `<div>${esc(addr.address)}</div>` : ''}
-        ${addr.city ? `<div>${esc(addr.city)}${addr.province ? `, ${esc(addr.province)}` : ''}</div>` : ''}
-        ${addr.instructions ? `<div style="color:#666">Note: ${esc(addr.instructions)}</div>` : ''}
-      </div>`).join('')}
-    </div>` : ''}
-    <div style="font-size:12px;color:#444;margin-bottom:12px">
-      <strong>Collection:</strong> ${esc(collectionLine(collection, extras?.collection) || 'Route not published yet')}
-      ${collectionConfirmation.collectedAt ? ` · Collected ${new Date(collectionConfirmation.collectedAt).toLocaleString('en-GB')}` : ''}
-    </div>
-    <div style="margin-bottom:20px;padding:10px 14px;border-radius:4px;border:2px solid ${doorToDoor ? '#16a34a' : '#94a3b8'};background:${doorToDoor ? '#f0fdf4' : '#f8fafc'};font-size:13px">
-      <strong style="text-transform:uppercase;letter-spacing:.5px;color:${doorToDoor ? '#15803d' : '#475569'}">Delivery Method: ${doorToDoor ? 'Door-to-Door' : 'Depot Collection'}</strong>
-      <div style="color:#444;margin-top:2px">${doorToDoor
-        ? `Deliver to ${Math.max(1, addresses.length)} address${Math.max(1, addresses.length) > 1 ? 'es' : ''} listed above. Contact recipient(s) to arrange delivery.`
-        : 'Recipient collects from the local depot. No door delivery included.'}</div>
-    </div>
-    ${sealsBlock(shipment)}
-    <div style="margin-bottom:12px;font-size:12px;color:#444"><strong>Items in this shipment:</strong> ${esc(description || 'See invoice')}</div>
-    ${correction ? `<div style="margin-bottom:12px;font-size:12px;color:#b45309"><strong>Driver correction / collection note:</strong> ${esc(correction)}</div>` : ''}
-    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:20px">
-      <thead><tr style="background:#2563eb;color:#fff">
-        <th style="padding:10px 12px;text-align:center;width:32px">✓</th>
-        <th style="padding:10px 12px;text-align:left;width:40px">#</th>
-        <th style="padding:10px 12px;text-align:left;width:170px">Item</th>
-        <th style="padding:10px 12px;text-align:left">Description / Item Details</th>
-      </tr></thead>
-      <tbody>${(Array.isArray(invoice.items) ? invoice.items : []).map((it: any, i: number) => `
-        <tr style="background:${i % 2 === 0 ? '#f8fafc' : '#fff'};border-bottom:1px solid #e2e8f0">
-          <td style="padding:10px 12px;text-align:center;font-size:14px">☐</td>
-          <td style="padding:10px 12px;vertical-align:top">${i + 1}</td>
-          <td style="padding:10px 12px;font-weight:600;vertical-align:top">${esc(it.description)}</td>
-          <td style="padding:10px 12px;vertical-align:top;line-height:1.7">Qty: ${Number(it.quantity) || 0}</td>
-        </tr>`).join('')}
-      </tbody>
-    </table>
-    <div style="display:flex;gap:24px;margin-bottom:20px;font-size:12px">
-      <div style="flex:1;border:1px solid #e2e8f0;border-radius:6px;padding:12px;line-height:1.8">
-        <div style="font-weight:bold;text-transform:uppercase;letter-spacing:.5px;color:#666;font-size:11px;margin-bottom:4px">Payment</div>
-        <div>Method: <strong>${esc(invoice.paymentTerms || '—')}</strong></div>
-        <div>Amount: <strong>${fmtMoney(total, invoice.currency)}</strong></div>
-        <div>Status: <strong>${invoice.paid ? 'Paid' : 'Payment due'}</strong></div>
-      </div>
-      <div style="flex:1;border:1px solid #e2e8f0;border-radius:6px;padding:12px;line-height:1.8">
-        <div style="font-weight:bold;text-transform:uppercase;letter-spacing:.5px;color:#666;font-size:11px;margin-bottom:4px">Delivery Verification</div>
-        <div>Delivery code verified: <strong>${note.customer_code_verified || deliveryConfirmation.codeVerified ? 'Yes' : 'Pending'}</strong></div>
-        <div>Delivered: <strong>${note.delivered_at ? new Date(note.delivered_at).toLocaleString('en-GB') : deliveryConfirmation.deliveredAt ? new Date(deliveryConfirmation.deliveredAt).toLocaleString('en-GB') : 'Pending'}</strong></div>
-        <div>Photographs on file: <strong>${extras?.proofSummary?.count ?? note.proof_count ?? deliveryConfirmation.proofCount ?? 0}</strong></div>
-        ${note.notes ? `<div>Driver notes: ${esc(note.notes)}</div>` : ''}
-      </div>
-    </div>
-    <div style="margin-top:32px;border-top:1px solid #ddd;padding-top:16px;display:flex;justify-content:space-between;font-size:11px;color:#888">
-      <span>${esc(COMPANY.name)}</span>
-      <span>Tracking: ${esc(shipment.tracking_number || '')}</span>
-      <span>Generated: ${new Date().toLocaleString('en-GB')}</span>
-    </div>
-  </body></html>`;
+  const rows: Array<{ item: string; description: string; qty: string; uom: string }> = [];
+  const drumQty = Number(ship.drums ?? ship.drumQuantity ?? (ship.includeDrums ? ship.quantity : 0) ?? 0);
+  if (drumQty > 0) rows.push({ item: 'DRUMS', description: String(ship.drumsDescription || m.items?.drums?.description || 'Plastic barrels'), qty: String(drumQty), uom: 'item' });
+  const boxQty = Number(ship.boxes ?? ship.trunkQuantity ?? 0);
+  if (boxQty > 0) rows.push({ item: boxQty > 1 ? 'BOXES' : 'BOX', description: String(ship.trunksDescription || m.items?.trunks?.description || 'Storage boxes'), qty: String(boxQty), uom: 'item' });
+  const otherDescription = ship.boxesDescription || ship.category || ship.description || ship.otherItemDescription || m.items?.boxes?.description;
+  if (otherDescription && !drumQty && !boxQty) rows.push({ item: 'GOODS', description: String(otherDescription), qty: '1', uom: 'item' });
+  if (!rows.length && Array.isArray(invoice.items)) {
+    invoice.items.forEach((item: any) => rows.push({
+      item: String(item.description || 'GOODS').toUpperCase(),
+      description: String(item.description || 'General goods'),
+      qty: String(Number(item.quantity) || 1),
+      uom: 'item',
+    }));
+  }
+  const seals = m.seals || {};
+  const sealCodes = Array.isArray(seals.codes) ? seals.codes.filter(Boolean) : [];
+  const sealRequested = Number(m.sealsRequested || (shipment as any).seals_requested || 0);
+  if (seals.used || sealCodes.length || sealRequested > 0) {
+    rows.push({
+      item: 'SEALS',
+      description: sealCodes.length ? sealCodes.join(', ') : 'Codes to be recorded on sealing',
+      qty: String(sealCodes.length || sealRequested || 1),
+      uom: 'item',
+    });
+  }
+  const destination = String(recipient.city || shipment.destination || 'Zimbabwe');
+  rows.push({
+    item: m.pricing?.doorDelivery ? 'DELIVERY' : 'COLLECTION',
+    description: destination,
+    qty: '1',
+    uom: m.pricing?.doorDelivery ? 'trip' : 'trip',
+  });
+  const finalRows = Array.isArray(edits.items) && edits.items.length ? edits.items : rows;
+  const addressLines = (value: unknown) => String(value || '').split(/\n+/).map(line => line.trim()).filter(Boolean);
+  const party = (person: any, includeCity: boolean) => [
+    person.phone ? '<div>' + esc(person.phone) + '</div>' : '',
+    ...addressLines(person.address).map(line => '<div>' + esc(line) + '</div>'),
+    includeCity && person.city ? '<div>' + esc(person.city) + '</div>' : '',
+  ].join('');
+  const reference = String(shipment.customer_reference || m.customerReference || '').trim();
+  const itemRows = finalRows.map((row: any, index: number) => '<tr>' +
+    '<td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;vertical-align:top">' + (index + 1) + '</td>' +
+    '<td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:700;vertical-align:top">' + esc(row.item || 'GOODS') + '</td>' +
+    '<td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;vertical-align:top;white-space:pre-line">' + esc(row.description || '') + '</td>' +
+    '<td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;vertical-align:top;text-align:center">' + esc(row.qty || '') + '</td>' +
+    '<td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;vertical-align:top">' + esc(row.uom || 'item') + '</td>' +
+    '</tr>').join('');
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<style>@page{size:A4;margin:12mm}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#25313b;background:#fff}</style></head>' +
+    '<body style="padding:12px 0;background:#fff">' +
+    '<main style="max-width:794px;margin:0 auto;padding:32px 34px;box-sizing:border-box;background:#fff">' +
+    '<header style="display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin-bottom:22px">' +
+    '<div style="width:112px;height:100px;display:flex;align-items:flex-start"><img src="' + esc(COMPANY.logoUrl) + '" alt="Zimbabwe Shipping" style="max-width:112px;max-height:100px;object-fit:contain" onerror="this.style.display=\\'none\\'"></div>' +
+    '<div style="text-align:right"><h1 style="margin:0;color:#173f5b;font-size:32px;line-height:1.15;letter-spacing:.4px">DELIVERY NOTE</h1>' +
+    '<div style="margin-top:8px;font-size:12px;color:#3d4650">Customer Reference: <strong>' + esc(reference || '—') + '</strong></div></div></header>' +
+    '<div style="border-top:3px solid #2b6f9e;margin-bottom:24px"></div>' +
+    '<section style="display:flex;gap:32px;margin-bottom:30px">' +
+    '<div style="flex:1;min-width:0"><h2 style="font-size:12px;color:#2b6f9e;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid #cbd5dc;letter-spacing:.4px">SHIPPER</h2>' +
+    '<div style="font-size:12px;line-height:1.75;color:#32617f"><strong style="font-size:13px">' + esc(sender.name || '—') + '</strong>' + party(sender, false) + '</div></div>' +
+    '<div style="flex:1;min-width:0"><h2 style="font-size:12px;color:#2b6f9e;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid #cbd5dc;letter-spacing:.4px">RECIPIENT</h2>' +
+    '<div style="font-size:12px;line-height:1.75;color:#32617f"><strong style="font-size:13px">' + esc(recipient.name || '—') + '</strong>' + party(recipient, true) + '</div></div></section>' +
+    '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#236fa3;color:#fff">' +
+    '<th style="padding:11px 10px;text-align:left;width:34px">#</th><th style="padding:11px 10px;text-align:left;width:112px">Item</th>' +
+    '<th style="padding:11px 10px;text-align:left">Description</th><th style="padding:11px 10px;text-align:center;width:48px">Qty</th>' +
+    '<th style="padding:11px 10px;text-align:left;width:58px">UOM</th></tr></thead><tbody>' + itemRows + '</tbody></table>' +
+    '<footer style="margin-top:28px;border-top:1px solid #ddd;padding-top:12px;font-size:10px;color:#888">Zimbabwe Shipping | Tshakmo Removals</footer>' +
+    '</main></body></html>';
 }
 
 /**
