@@ -31,14 +31,12 @@ export interface NoteItem {
 // Manual edits to the auto-generated note, stored on the shipment's metadata.
 // Any field left undefined falls back to the auto-generated value.
 interface DeliveryNoteOverrides {
-  refNumber?: string;
   date?: string;          // header "Date" (yyyy-MM-dd)
   deliveryDate?: string;  // optional separate delivery date (yyyy-MM-dd)
   itemDescriptions?: Record<string, string>; // line-item index â†’ description (legacy)
   itemNames?: Record<string, string>;        // line-item index â†’ item label (legacy)
   items?: NoteItem[];     // full item list (supports add/remove); seals and the
                           // delivery row are rows here, not separate flags
-  paid?: boolean;         // red PAID stamp â€” only when the invoice is stamped and settled
   // Shipper / recipient (any field can be corrected on the note)
   senderName?: string;
   senderPhone?: string;
@@ -302,23 +300,10 @@ function buildLineItems(s: Shipment): NoteItem[] {
   return rows;
 }
 
-// Ref # = first 3 letters of sender name + last 4 digits of their phone.
-// Example: John Smith / +353 87 123 4567 â†’ JOH-4567
+// Use the customer's assigned reference only. Never manufacture a substitute
+// from the sender's name, phone number or tracking number.
 function buildRefNumber(s: Shipment) {
-  const override = getOverrides(s).refNumber;
-  if (override && override.trim()) return override.trim();
-  if (s.customer_reference) return s.customer_reference;
-  if (s.metadata?.customerReference) return s.metadata.customerReference;
-  const name = getSenderName(s);
-  const phone = getSenderPhone(s);
-  const letters = name.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
-  const digits = phone.replace(/\D/g, '').slice(-4);
-  if (letters && digits) return `${letters}-${digits}`;
-  // Fallbacks when sender data is missing on legacy shipments
-  const trackingTail = (s.tracking_number || '').replace(/[^0-9A-Z]/gi, '').slice(-4) || '0000';
-  if (letters) return `${letters}-${trackingTail}`;
-  if (digits) return `REF-${digits}`;
-  return `REF-${trackingTail}`;
+  return (s.customer_reference || s.metadata?.customerReference || '').trim();
 }
 
 // â”€â”€ Delivery Note print template â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -359,7 +344,6 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
         }));
     const deliveryAddresses = overrides.deliveryAddresses ?? getDeliveryAddresses(shipment);
     const tracking = overrides.tracking ?? shipment.tracking_number;
-    const paid = overrides.paid === true;
 
     return (
       <div
@@ -389,7 +373,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
               DELIVERY NOTE
             </div>
             <div style={{ fontSize: '12px', color: '#444', lineHeight: '1.6' }}>
-              <div>Delivery Note #: <strong style={{ fontSize: '16px', color: '#111' }}>{refNumber}</strong></div>
+              <div>Customer Reference: <strong style={{ fontSize: '16px', color: '#111' }}>{refNumber || '—'}</strong></div>
               <div>Date: <strong>{docDate}</strong></div>
               {deliveryDate && <div>Delivery Date: <strong>{deliveryDate}</strong></div>}
             </div>
@@ -481,23 +465,6 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           </tbody>
         </table>
 
-        {/* â”€â”€ Footer â€” the PAID stamp only when the invoice itself is stamped â”€â”€ */}
-        <div style={{ marginTop: '40px', display: 'flex', alignItems: 'flex-end', minHeight: '64px' }}>
-          {paid && (
-            <div style={{
-              transform: 'rotate(-12deg)',
-              border: '3px solid #dc2626',
-              borderRadius: '6px',
-              color: '#dc2626',
-              fontSize: '26px',
-              fontWeight: 'bold',
-              letterSpacing: '3px',
-              padding: '4px 18px',
-            }}>
-              PAID
-            </div>
-          )}
-        </div>
         <div style={{ marginTop: '16px', borderTop: '1px solid #ddd', paddingTop: '16px', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#888' }}>
           <span>Zimbabwe Shipping â€” Ireland Branch</span>
           <span>Tracking: {tracking}</span>
@@ -512,11 +479,9 @@ DeliveryNoteTemplate.displayName = 'DeliveryNoteTemplate';
 // â”€â”€ Main component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface EditDraft {
-  refNumber: string;
   date: string;
   deliveryDate: string;
   items: NoteItem[];
-  paid: boolean;
   senderName: string;
   senderPhone: string;
   senderPhone2: string;
@@ -548,11 +513,9 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
     }));
     const senderCountry = (shipment.metadata?.sender?.country || shipment.metadata?.senderDetails?.country) as string | undefined;
     setDraft({
-      refNumber: buildRefNumber(shipment),
       date: ov.date || format(new Date(shipment.created_at), 'yyyy-MM-dd'),
       deliveryDate: ov.deliveryDate || '',
       items: (ov.items && ov.items.length) ? ov.items.map(it => ({ ...it })) : baseItems,
-      paid: ov.paid === true,
       senderName: ov.senderName ?? getSenderName(shipment),
       senderPhone: ov.senderPhone ?? withDialCode(getSenderPhone(shipment), senderCountry),
       senderPhone2: ov.senderPhone2 ?? withDialCode(getSenderPhone2(shipment), senderCountry),
@@ -575,11 +538,9 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
   // Live preview while editing: feed the draft to the template as overrides.
   const previewOverrides: DeliveryNoteOverrides | undefined = isEditing && draft
     ? {
-        refNumber: draft.refNumber.trim() || undefined,
         date: draft.date || undefined,
         deliveryDate: draft.deliveryDate.trim() || undefined,
         items: draft.items,
-        paid: draft.paid,
         senderName: draft.senderName,
         senderPhone: draft.senderPhone,
         senderPhone2: draft.senderPhone2,
@@ -598,11 +559,9 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
     setIsSaving(true);
 
     const overrides: DeliveryNoteOverrides = {
-      refNumber: draft.refNumber.trim() || undefined,
       date: draft.date || undefined,
       deliveryDate: draft.deliveryDate.trim() || undefined,
       items: draft.items,
-      paid: draft.paid,
       senderName: draft.senderName,
       senderPhone: draft.senderPhone,
       senderPhone2: draft.senderPhone2,
@@ -684,7 +643,7 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Delivery Note â€” Ref {buildRefNumber(shipment)}</DialogTitle>
+          <DialogTitle>Delivery Note — Customer Reference {buildRefNumber(shipment) || '—'}</DialogTitle>
           <DialogDescription>
             Office copy for {shipment.tracking_number}. Not for customer distribution.
           </DialogDescription>
@@ -694,13 +653,6 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
         {isEditing && draft && (
           <div className="border rounded-lg p-4 bg-muted/40 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">Ref #</label>
-                <Input
-                  value={draft.refNumber}
-                  onChange={(e) => setDraft({ ...draft, refNumber: e.target.value })}
-                />
-              </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium text-muted-foreground">Date</label>
                 <Input
@@ -828,22 +780,6 @@ const DeliveryNoteGenerator: React.FC<DeliveryNoteGeneratorProps> = ({ isOpen, o
             <div className="space-y-1">
               <label className="text-xs font-medium text-muted-foreground">Tracking #</label>
               <Input value={draft.tracking} onChange={(e) => setDraft({ ...draft, tracking: e.target.value })} />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">Paid stamp</label>
-              <label className="flex items-center gap-2 cursor-pointer rounded-md border p-3 bg-background">
-                <input
-                  type="checkbox"
-                  checked={draft.paid}
-                  onChange={(e) => setDraft({ ...draft, paid: e.target.checked })}
-                  className="h-4 w-4"
-                />
-                <span className="text-sm">
-                  Invoice is stamped Paid
-                  <span className="text-muted-foreground"> â€” only when the invoice shows the red stamp and a zero balance</span>
-                </span>
-              </label>
             </div>
 
             <div className="space-y-2">
