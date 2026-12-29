@@ -216,12 +216,13 @@ export function buildDeliveryNoteHtml(shipment: Shipment, extras?: {
       uom: 'item',
     });
   }
+  const doorToDoor = Boolean(m.pricing?.doorDelivery || m.delivery?.doorToDoor || m.doorToDoor || m.items?.addOns?.doorToDoor || (Array.isArray(m.deliveryAddresses) && m.deliveryAddresses.length > 0));
   const destination = String(recipient.city || shipment.destination || 'Zimbabwe');
   rows.push({
-    item: m.pricing?.doorDelivery ? 'DELIVERY' : 'COLLECTION',
+    item: doorToDoor ? 'DELIVERY' : 'COLLECTION',
     description: destination,
     qty: '1',
-    uom: m.pricing?.doorDelivery ? 'trip' : 'trip',
+    uom: 'trip',
   });
   const finalRows = Array.isArray(edits.items) && edits.items.length ? edits.items : rows;
   const addressLines = (value: unknown) => String(value || '').split(/\n+/).map(line => line.trim()).filter(Boolean);
