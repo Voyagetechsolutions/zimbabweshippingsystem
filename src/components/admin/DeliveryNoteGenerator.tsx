@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import { format } from 'date-fns';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -310,17 +309,9 @@ function buildRefNumber(s: Shipment) {
 
 const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipment; overrides?: DeliveryNoteOverrides }>(
   ({ shipment, overrides: overridesProp }, ref) => {
-    const [qrDataUrl, setQrDataUrl] = useState('');
-    useEffect(() => {
-      const token = shipment.qr_token || shipment.metadata?.qrToken;
-      if (!token) return setQrDataUrl('');
-      QRCode.toDataURL(token, { width: 180, margin: 1 }).then(setQrDataUrl).catch(() => setQrDataUrl(''));
-    }, [shipment.qr_token, shipment.metadata?.qrToken]);
     // Live edits (overridesProp) take priority; otherwise fall back to what's saved.
     const overrides = overridesProp ?? getOverrides(shipment);
     const refNumber = buildRefNumber(shipment);
-    const docDate = overrides.date || format(new Date(shipment.created_at), 'yyyy-MM-dd');
-    const deliveryDate = (overrides.deliveryDate || '').trim();
     const senderCountry = (shipment.metadata?.sender?.country || shipment.metadata?.senderDetails?.country) as string | undefined;
     // Each field uses its override when present (incl. empty string to clear), else the auto value.
     const senderName = overrides.senderName ?? getSenderName(shipment);
@@ -343,7 +334,6 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           description: overrides.itemDescriptions?.[i] ?? row.description,
         }));
     const deliveryAddresses = overrides.deliveryAddresses ?? getDeliveryAddresses(shipment);
-    const tracking = overrides.tracking ?? shipment.tracking_number;
 
     return (
       <div
@@ -401,7 +391,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           </div>
           {/* Recipient */}
           <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 'bold', fontSize: '13px', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+            <div style={{ fontWeight: 'bold', fontSize: '12px', color: '#2b6f9e', marginBottom: '10px', paddingBottom: '8px', borderBottom: '1px solid #cbd5dc', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
               RECIPIENT:
             </div>
             <div style={{ lineHeight: '1.7', color: '#222' }}>
@@ -418,7 +408,7 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
         {/* Additional Delivery Addresses */}
         {deliveryAddresses.length > 0 && (
           <div style={{ marginBottom: '24px' }}>
-            <div style={{ fontWeight: 'bold', fontSize: '13px', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#2563eb' }}>
+            <div style={{ fontWeight: 'bold', fontSize: '12px', color: '#2b6f9e', marginBottom: '10px', paddingBottom: '8px', borderBottom: '1px solid #cbd5dc', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#2563eb' }}>
               ADDITIONAL DELIVERY ADDRESSES:
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
