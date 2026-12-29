@@ -7,7 +7,7 @@ import type { DeliveryNoteDraft } from '@/lib/deliveryNote/types';
 // captured by html2canvas and copied into a bare print window, neither of which
 // carries the app's CSS with it.
 
-const BLUE = '#1a73c1';
+const BLUE = '#236fa3';
 
 interface Props {
   draft: DeliveryNoteDraft;
@@ -35,6 +35,8 @@ const Party: React.FC<{
       style={{
         fontSize: '12px',
         color: BLUE,
+        borderBottom: '1px solid #cbd5dc',
+        paddingBottom: '8px',
         fontWeight: 'bold',
         margin: '0 0 6px',
         letterSpacing: '0.5px',
@@ -75,8 +77,8 @@ const DeliveryNoteDocument = React.forwardRef<HTMLDivElement, Props>(({ draft },
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div
           style={{
-            width: '130px',
-            height: '130px',
+            width: '110px',
+            height: '110px',
             display: 'flex',
             alignItems: 'flex-start',
           }}
@@ -85,26 +87,21 @@ const DeliveryNoteDocument = React.forwardRef<HTMLDivElement, Props>(({ draft },
             <img
               src={logo}
               alt="Zimbabwe Shipping"
-              style={{ maxWidth: '130px', maxHeight: '130px', objectFit: 'contain' }}
+              style={{ maxWidth: '110px', maxHeight: '110px', objectFit: 'contain' }}
             />
           )}
         </div>
         <div style={{ textAlign: 'right', paddingTop: '10px' }}>
-          <h1 style={{ fontSize: '32px', color: '#222', margin: 0, letterSpacing: '0.5px' }}>
+          <h1 style={{ fontSize: '32px', color: '#173f5b', margin: 0, letterSpacing: '0.5px' }}>
             DELIVERY NOTE
           </h1>
           <div style={{ fontSize: '14px', fontWeight: 'bold', marginTop: '8px' }}>
             Customer Reference: {draft.reference || '—'}
           </div>
-          {draft.date && (
-            <div style={{ fontSize: '12px', color: '#555', marginTop: '4px' }}>
-              Date: {draft.date}
-            </div>
-          )}
         </div>
       </div>
 
-      <hr style={{ border: 'none', borderTop: '2px solid #222', margin: '8px 0 22px' }} />
+      <hr style={{ border: 'none', borderTop: '3px solid #2b6f9e', margin: '8px 0 22px' }} />
 
       {/* Parties */}
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '26px' }}>
@@ -185,7 +182,7 @@ const DeliveryNoteDocument = React.forwardRef<HTMLDivElement, Props>(({ draft },
           color: '#888',
         }}
       >
-        <span>Zimbabwe Shipping / Tshakmo Removals</span>
+        <span>Zimbabwe Shipping | Tshakmo Removals</span>
       </div>
     </div>
   );
