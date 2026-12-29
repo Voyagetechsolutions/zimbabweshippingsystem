@@ -36,7 +36,7 @@ function headerHtml(title: string, refLines: string) {
   return `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:24px">
       <div>
-        <img src="${esc(COMPANY.logoUrl)}" style="height:80px" onerror="this.style.display='none'" />
+        <img src="${esc(COMPANY.logoUrl)}" style="height:80px" />
         <div style="font-size:18px;font-weight:700;color:#046A38;margin-top:4px">${esc(COMPANY.name)}</div>
       </div>
       <div style="text-align:right">
