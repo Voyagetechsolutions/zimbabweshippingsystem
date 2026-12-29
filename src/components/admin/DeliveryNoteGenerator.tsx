@@ -333,7 +333,6 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
           item: overrides.itemNames?.[i] ?? row.item,
           description: overrides.itemDescriptions?.[i] ?? row.description,
         }));
-    const deliveryAddresses = overrides.deliveryAddresses ?? getDeliveryAddresses(shipment);
 
     return (
       <div
@@ -404,26 +403,6 @@ const DeliveryNoteTemplate = React.forwardRef<HTMLDivElement, { shipment: Shipme
             </div>
           </div>
         </div>
-
-        {/* Additional Delivery Addresses */}
-        {deliveryAddresses.length > 0 && (
-          <div style={{ marginBottom: '24px' }}>
-            <div style={{ fontWeight: 'bold', fontSize: '12px', color: '#2b6f9e', marginBottom: '10px', paddingBottom: '8px', borderBottom: '1px solid #cbd5dc', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#2563eb' }}>
-              ADDITIONAL DELIVERY ADDRESSES:
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-              {deliveryAddresses.map((addr, i) => (
-                <div key={i} style={{ padding: '12px', border: '1px solid #e2e8f0', borderRadius: '6px', backgroundColor: '#f8fafc', lineHeight: '1.6', fontSize: '12px' }}>
-                  <div style={{ fontWeight: '600', marginBottom: '4px', color: '#2563eb' }}>Address #{i + 2}</div>
-                  {addr.name && <div style={{ fontWeight: '500' }}>{addr.name}</div>}
-                  {addr.phone && <div>{withDialCode(addr.phone, 'Zimbabwe')}</div>}
-                  {addr.address && <div>{addr.address}</div>}
-                  {addr.city && <div>{addr.city}</div>}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
 
         {/* â”€â”€ Items â€” no prices anywhere on a delivery note â”€â”€ */}
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
